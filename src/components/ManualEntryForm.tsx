@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Plus, RotateCcw, Save } from 'lucide-react';
+import { addItemPhotos, deleteItemPhoto, subscribeItemPhotos } from '../services/inventoryService';
 import {
   ETAPA_KANBAN_LABELS,
   ETAPA_KANBAN_ORDER,
@@ -7,19 +8,30 @@ import {
   ExpiredItem,
   ExpiredItemInput,
   FIELD_LIMITS,
+  ItemPhoto,
+  ItemPhotoInput,
   STANDARD_UNITS,
   STATUS_LABELS,
   StatusTratativa,
+  TIPO_PLANILHA_LABELS,
+  TipoPlanilha,
   formatExpirationStatus,
   normalizeObservacaoStatus,
+  normalizeTipoPlanilha,
   validateExpiredItemInput,
 } from '../types/inventory';
+import { ItemPhotosSection } from './ItemPhotosSection';
 
 interface ManualEntryFormProps {
+  activePlanilha: TipoPlanilha;
   editingItem?: ExpiredItem | null;
   knownLocations: string[];
   canManageStatus?: boolean;
-  onSubmit: (data: ExpiredItemInput) => Promise<void>;
+  currentUid?: string;
+  currentUserLabel?: string;
+  isAdmin?: boolean;
+  onNotify?: (msg: string) => void;
+  onSubmit: (data: ExpiredItemInput, stagedPhotos?: ItemPhotoInput[]) => Promise<void>;
   onCancel?: () => void;
 }
 
@@ -36,12 +48,23 @@ const EMPTY_FORM: ExpiredItemInput = {
 };
 
 export function ManualEntryForm({
+  activePlanilha,
   editingItem,
   knownLocations,
   canManageStatus = true,
+  currentUid = '',
+  currentUserLabel = 'Operador',
+  isAdmin = false,
+  onNotify,
   onSubmit,
   onCancel,
 }: ManualEntryFormProps) {
+  const effectivePlanilha = editingItem
+    ? normalizeTipoPlanilha(editingItem.tipoPlanilha)
+    : activePlanilha;
+  const planilhaLabel = TIPO_PLANILHA_LABELS[effectivePlanilha];
+  const validadeRequired = effectivePlanilha === 'vencidos';
+  const isAvariados = effectivePlanilha === 'avariados';
   const [form, setForm] = useState<ExpiredItemInput>(EMPTY_FORM);
   const [saldoText, setSaldoText] = useState<string>('');
   const [errors, setErrors] = useState<Partial<Record<keyof ExpiredItemInput, string>>>({});
@@ -49,6 +72,9 @@ export function ManualEntryForm({
   const [keepAdding, setKeepAdding] = useState(true);
   const [savedBanner, setSavedBanner] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [stagedPhotos, setStagedPhotos] = useState<ItemPhotoInput[]>([]);
+  const [savedPhotos, setSavedPhotos] = useState<ItemPhoto[]>([]);
+  const [loadingSavedPhotos, setLoadingSavedPhotos] = useState(false);
 
   useEffect(() => {
     if (editingItem) {
@@ -66,12 +92,37 @@ export function ManualEntryForm({
       setSaldoText(String(editingItem.saldoAtual));
       setErrors({});
       setSavedBanner(null);
+      setStagedPhotos([]);
     } else {
       setForm(EMPTY_FORM);
       setSaldoText('');
       setErrors({});
     }
   }, [editingItem]);
+
+  useEffect(() => {
+    if (!isAvariados) {
+      setStagedPhotos([]);
+    }
+  }, [isAvariados]);
+
+  useEffect(() => {
+    if (!editingItem || !isAvariados) {
+      setSavedPhotos([]);
+      setLoadingSavedPhotos(false);
+      return;
+    }
+    setLoadingSavedPhotos(true);
+    const unsub = subscribeItemPhotos(
+      editingItem.id,
+      (next) => {
+        setSavedPhotos(next);
+        setLoadingSavedPhotos(false);
+      },
+      () => setLoadingSavedPhotos(false),
+    );
+    return () => unsub();
+  }, [editingItem, isAvariados]);
 
   function handleFieldChange<K extends keyof ExpiredItemInput>(field: K, value: ExpiredItemInput[K]) {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -111,6 +162,7 @@ export function ManualEntryForm({
 
     const validation = validateExpiredItemInput(candidate, {
       allowBlankFields: Boolean(editingItem && editingItem.origemCadastro === 'planilha'),
+      allowBlankValidade: !validadeRequired,
     });
     if (!validation.valid) {
       setErrors(validation.errors);
@@ -119,7 +171,7 @@ export function ManualEntryForm({
 
     setSubmitting(true);
     try {
-      await onSubmit(candidate);
+      await onSubmit(candidate, !editingItem && isAvariados ? stagedPhotos : undefined);
       if (!editingItem && keepAdding) {
         setForm({
           ...EMPTY_FORM,
@@ -127,10 +179,12 @@ export function ManualEntryForm({
         });
         setSaldoText('');
         setErrors({});
-        setSavedBanner(`"${candidate.descricao}" cadastrado no Depósito 14.`);
+        setStagedPhotos([]);
+        setSavedBanner(`"${candidate.descricao}" cadastrado em ${planilhaLabel}.`);
       } else if (!editingItem) {
         setForm(EMPTY_FORM);
         setSaldoText('');
+        setStagedPhotos([]);
         setSavedBanner(`"${candidate.descricao}" cadastrado com sucesso.`);
       }
     } catch (err) {
@@ -149,13 +203,15 @@ export function ManualEntryForm({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-slate-100">
         <div>
           <h2 className="font-display text-lg font-semibold text-slate-900">
-            {editingItem ? 'Editar Item Vencido' : 'Cadastro Manual — Depósito 14'}
+            {editingItem ? `Editar Item — ${planilhaLabel}` : `Cadastro Manual — ${planilhaLabel}`}
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Preencha os campos do produto vencido para registro imediato no inventário.
+            Preencha os campos do produto para registro imediato na planilha {planilhaLabel}.
           </p>
         </div>
-        <span className="font-mono text-xs text-slate-500 shrink-0">Depósito 14</span>
+        <span className="font-mono text-xs text-slate-500 shrink-0">
+          Depósito 14 · {planilhaLabel}
+        </span>
       </div>
 
       {savedBanner && (
@@ -238,7 +294,12 @@ export function ManualEntryForm({
         <div className="md:col-span-4 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="campo-validade" className="block text-xs font-semibold text-slate-700">
-              Data de Validade <span className="text-red-600">*</span>
+              Data de Validade{' '}
+              {validadeRequired ? (
+                <span className="text-red-600">*</span>
+              ) : (
+                <span className="font-normal text-slate-400">(opcional)</span>
+              )}
             </label>
             {expirationInfo && (
               <span
@@ -366,6 +427,54 @@ export function ManualEntryForm({
             className="w-full px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700 resize-none"
           />
         </div>
+
+        {isAvariados && (
+          <div className="md:col-span-12 pt-2 border-t border-slate-100">
+            {editingItem && currentUid ? (
+              <ItemPhotosSection
+                mode="saved"
+                photos={savedPhotos}
+                loading={loadingSavedPhotos}
+                currentUid={currentUid}
+                isAdmin={isAdmin}
+                onUploadPhotos={async (newPhotos) => {
+                  await addItemPhotos(
+                    editingItem.id,
+                    currentUid,
+                    currentUserLabel,
+                    savedPhotos.length,
+                    newPhotos,
+                  );
+                  onNotify?.('Fotos anexadas ao item avariado.');
+                }}
+                onDeletePhoto={async (photo) => {
+                  await deleteItemPhoto(
+                    editingItem.id,
+                    photo.id,
+                    Math.max(0, savedPhotos.length - 1),
+                  );
+                  onNotify?.('Foto removida.');
+                }}
+              />
+            ) : (
+              <ItemPhotosSection
+                mode="staged"
+                photos={stagedPhotos}
+                onAddPhotos={(newPhotos) =>
+                  setStagedPhotos((prev) => [...prev, ...newPhotos].slice(0, 6))
+                }
+                onRemovePhoto={(idx) =>
+                  setStagedPhotos((prev) => prev.filter((_, i) => i !== idx))
+                }
+                onUpdateCaption={(idx, legenda) =>
+                  setStagedPhotos((prev) =>
+                    prev.map((p, i) => (i === idx ? { ...p, legenda } : p)),
+                  )
+                }
+              />
+            )}
+          </div>
+        )}
       </div>
 
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-4 border-t border-slate-100">
@@ -401,6 +510,7 @@ export function ManualEntryForm({
                 setForm(EMPTY_FORM);
                 setSaldoText('');
                 setErrors({});
+                setStagedPhotos([]);
                 setSavedBanner(null);
               }}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"

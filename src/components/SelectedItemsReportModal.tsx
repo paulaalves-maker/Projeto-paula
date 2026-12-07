@@ -8,6 +8,8 @@ import {
   ExpiredItem,
   STATUS_LABELS,
   StatusTratativa,
+  TIPO_PLANILHA_LABELS,
+  TipoPlanilha,
   formatIsoToBrDate,
   formatNumberPtBr,
   normalizeObservacaoStatus,
@@ -16,12 +18,14 @@ import { exportSelectedReportToExcel } from '../utils/spreadsheet';
 
 interface SelectedItemsReportModalProps {
   items: ExpiredItem[];
+  activePlanilha?: TipoPlanilha;
   generatedBy?: string;
   onClose: () => void;
 }
 
 export function SelectedItemsReportModal({
   items,
+  activePlanilha = 'vencidos',
   generatedBy,
   onClose,
 }: SelectedItemsReportModalProps) {
@@ -110,7 +114,7 @@ export function SelectedItemsReportModal({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => exportSelectedReportToExcel(items, generatedBy)}
+              onClick={() => exportSelectedReportToExcel(items, generatedBy, activePlanilha)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
@@ -139,7 +143,7 @@ export function SelectedItemsReportModal({
           <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-slate-200">
             <div className="space-y-1">
               <p className="text-xs font-medium text-slate-500">
-                Depósito 14 · Controle de Itens Vencidos
+                Depósito 14 · {TIPO_PLANILHA_LABELS[activePlanilha]}
               </p>
               <h2 className="font-display text-xl font-bold text-slate-900 tracking-tight">
                 Relatório de Itens Selecionados

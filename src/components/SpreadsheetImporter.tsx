@@ -11,6 +11,9 @@ import {
 } from 'lucide-react';
 import {
   ExpiredItemInput,
+  TIPO_PLANILHA_LABELS,
+  TIPO_PLANILHA_ORDER,
+  TipoPlanilha,
   getMissingItemFields,
   sanitizeItemInput,
 } from '../types/inventory';
@@ -26,6 +29,8 @@ import {
 } from '../utils/spreadsheet';
 
 interface SpreadsheetImporterProps {
+  activePlanilha: TipoPlanilha;
+  onSelectPlanilha: (planilha: TipoPlanilha) => void;
   existingBatchesCount?: number;
   onImportItems: (fileName: string, items: ExpiredItemInput[]) => Promise<number>;
   onReplaceAllImports?: () => Promise<{
@@ -38,12 +43,15 @@ interface SpreadsheetImporterProps {
 }
 
 export function SpreadsheetImporter({
+  activePlanilha,
+  onSelectPlanilha,
   existingBatchesCount = 0,
   onImportItems,
   onReplaceAllImports,
   onCompleteNavigate,
   onGoHistory,
 }: SpreadsheetImporterProps) {
+  const planilhaLabel = TIPO_PLANILHA_LABELS[activePlanilha];
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [workbookRef, setWorkbookRef] = useState<XLSX.WorkBook | null>(null);
   const [parsed, setParsed] = useState<ParsedWorkbookData | null>(null);
@@ -196,7 +204,7 @@ export function SpreadsheetImporter({
       }
       const count = await onImportItems(parsed.fileName, itemsToImport);
       setImportSuccess(
-        `${count} ${count === 1 ? 'item importado' : 'itens importados'} com sucesso para o Depósito 14${replacedMsg}.`,
+        `${count} ${count === 1 ? 'item importado' : 'itens importados'} com sucesso para ${planilhaLabel}${replacedMsg}.`,
       );
       handleClear();
     } catch (err) {
@@ -232,7 +240,7 @@ export function SpreadsheetImporter({
             onClick={onCompleteNavigate}
             className="px-3.5 py-1.5 text-xs font-semibold text-emerald-900 bg-white border border-emerald-300 rounded-lg hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Ver itens cadastrados
+            Ver itens de {planilhaLabel}
           </button>
         </div>
       )}
@@ -252,20 +260,23 @@ export function SpreadsheetImporter({
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-100">
             <div>
               <h2 className="font-display text-lg font-semibold text-slate-900">
-                Extrair Itens de Planilha
+                Extrair Planilha — {planilhaLabel}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Envie um arquivo Excel (.xlsx, .xls), CSV ou cole as linhas diretamente da sua planilha.
+                Escolha abaixo a planilha de destino e envie o arquivo Excel (.xlsx, .xls), CSV ou
+                cole as linhas.
+                {activePlanilha === 'avariados' &&
+                  ' Após importar em Avariados, você pode anexar fotos em cada item pela lista.'}
               </p>
             </div>
             <div className="flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
-                onClick={downloadTemplateWorkbook}
+                onClick={() => downloadTemplateWorkbook(activePlanilha)}
                 className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Baixar Planilha Modelo (.xlsx)</span>
+                <span>Baixar Modelo ({planilhaLabel})</span>
               </button>
               <button
                 type="button"
@@ -279,6 +290,41 @@ export function SpreadsheetImporter({
                 <ClipboardPaste className="w-3.5 h-3.5" />
                 <span>Colar do Excel</span>
               </button>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-slate-700">
+              1. Escolha em qual planilha deseja importar:
+            </p>
+            <div
+              role="group"
+              aria-label="Planilha de destino para importação"
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2"
+            >
+              {TIPO_PLANILHA_ORDER.map((planKey) => {
+                const selected = planKey === activePlanilha;
+                return (
+                  <button
+                    key={planKey}
+                    type="button"
+                    onClick={() => {
+                      onSelectPlanilha(planKey);
+                      setImportSuccess(null);
+                      setParseError(null);
+                    }}
+                    aria-pressed={selected}
+                    className={`px-3.5 py-2.5 text-left rounded-lg border text-xs font-medium transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                      selected
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className="truncate">{TIPO_PLANILHA_LABELS[planKey]}</span>
+                    {selected && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -376,8 +422,8 @@ export function SpreadsheetImporter({
                   {existingBatchesCount}{' '}
                   {existingBatchesCount === 1 ? 'importação anterior' : 'importações anteriores'}
                 </strong>{' '}
-                no Depósito 14. Ao substituir ou excluir a planilha, os registros de saída vinculados
-                também são removidos.
+                em {planilhaLabel}. Ao substituir ou excluir, apenas os dados desta planilha são
+                afetados.
               </span>
               <button
                 type="button"
@@ -455,14 +501,35 @@ export function SpreadsheetImporter({
                   <span>
                     {importing
                       ? 'Importando...'
-                      : `Importar ${stats.selected} ${stats.selected === 1 ? 'item' : 'itens'}`}
+                      : `Importar ${stats.selected} ${stats.selected === 1 ? 'item' : 'itens'} em ${planilhaLabel}`}
                   </span>
                 </button>
               </div>
             </div>
 
-            {existingBatchesCount > 0 && onReplaceAllImports && (
-              <div className="pt-1 pb-1">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 pb-2 border-b border-slate-100">
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  htmlFor="import-target-planilha"
+                  className="text-xs font-semibold text-slate-700"
+                >
+                  Planilha de destino:
+                </label>
+                <select
+                  id="import-target-planilha"
+                  value={activePlanilha}
+                  onChange={(e) => onSelectPlanilha(e.target.value as TipoPlanilha)}
+                  className="px-2.5 py-1.5 text-xs font-medium text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
+                >
+                  {TIPO_PLANILHA_ORDER.map((planKey) => (
+                    <option key={planKey} value={planKey}>
+                      {TIPO_PLANILHA_LABELS[planKey]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {existingBatchesCount > 0 && onReplaceAllImports && (
                 <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -471,12 +538,12 @@ export function SpreadsheetImporter({
                     className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
                   />
                   <span>
-                    Substituir planilha anterior (excluir itens importados e registros de saída
-                    anteriores ao importar)
+                    Substituir planilha anterior de {planilhaLabel} (excluir itens importados e
+                    saídas vinculadas apenas desta planilha)
                   </span>
                 </label>
-              </div>
-            )}
+              )}
+            </div>
 
             <div className="space-y-3">
               <p className="text-xs font-semibold text-slate-700">

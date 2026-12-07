@@ -10,11 +10,16 @@ import {
   STATUS_LABELS,
   STATUS_RECOLHIMENTO_LABELS,
   StatusTratativa,
+  TIPO_PLANILHA_FILE_SLUGS,
+  TIPO_PLANILHA_LABELS,
+  TIPO_PLANILHA_ORDER,
+  TipoPlanilha,
   VALID_DATE_REGEX,
   formatIsoToBrDate,
   getMissingItemFields,
   normalizeObservacaoStatus,
   normalizeStatusRecolhimento,
+  normalizeTipoPlanilha,
   sanitizeItemInput,
 } from '../types/inventory';
 
@@ -148,7 +153,11 @@ export function parseDateToISO(value: unknown): string {
   return '';
 }
 
-function findBestHeader(headers: string[], candidates: string[]): string {
+function findBestHeader(
+  headers: string[],
+  candidates: string[],
+  exactOnlyCandidates: string[] = [],
+): string {
   const normalizedHeaders = headers.map((h) => ({ original: h, norm: normalizeHeader(h) }));
 
   for (const candidate of candidates) {
@@ -159,6 +168,11 @@ function findBestHeader(headers: string[], candidates: string[]): string {
   for (const candidate of candidates) {
     const partial = normalizedHeaders.find((h) => h.norm.includes(candidate));
     if (partial) return partial.original;
+  }
+
+  for (const candidate of exactOnlyCandidates) {
+    const exact = normalizedHeaders.find((h) => h.norm === candidate);
+    if (exact) return exact.original;
   }
 
   return '';
@@ -175,7 +189,7 @@ export function autoDetectMapping(headers: string[]): ColumnMapping {
     'loc',
   ]);
 
-  const ruaOnly = ruaPaleteCombined ? '' : findBestHeader(headers, ['rua', 'corredor', 'ala']);
+  const ruaOnly = ruaPaleteCombined ? '' : findBestHeader(headers, ['rua', 'corredor', 'ala', 'doca']);
   const paleteOnly = findBestHeader(headers, ['palete', 'pallet', 'posicao palete', 'box']);
 
   return {
@@ -185,6 +199,7 @@ export function autoDetectMapping(headers: string[]): ColumnMapping {
       'descricao',
       'produto',
       'nome do produto',
+      'material',
       'item',
       'mercadoria',
       'desc',
@@ -201,19 +216,26 @@ export function autoDetectMapping(headers: string[]): ColumnMapping {
       'unit',
     ]),
     lote: findBestHeader(headers, ['lote', 'num lote', 'codigo lote', 'batch', 'lot']),
-    dataValidade: findBestHeader(headers, [
-      'data de validade',
-      'dt validade',
-      'validade',
-      'vencimento',
-      'data vencimento',
-      'dt vencimento',
-      'expiracao',
-      'data',
-    ]),
+    dataValidade: findBestHeader(
+      headers,
+      [
+        'data de validade',
+        'dt validade',
+        'validade',
+        'vencimento',
+        'data vencimento',
+        'dt vencimento',
+        'expiracao',
+      ],
+      ['data'],
+    ),
     saldoAtual: findBestHeader(headers, [
       'saldo atual',
       'saldo',
+      'quantidade recebida',
+      'qtd recebida',
+      'quantidade avariada',
+      'qtd avariada',
       'quantidade',
       'qtd',
       'qtde',
@@ -223,7 +245,14 @@ export function autoDetectMapping(headers: string[]): ColumnMapping {
     ]),
     ruaPalete: ruaPaleteCombined || ruaOnly,
     paleteOpcional: !ruaPaleteCombined && paleteOnly && paleteOnly !== ruaOnly ? paleteOnly : '',
-    observacoes: findBestHeader(headers, ['observacoes', 'observacao', 'obs', 'notas', 'motivo']),
+    observacoes: findBestHeader(headers, [
+      'observacoes',
+      'observacao',
+      'obs',
+      'notas',
+      'motivo',
+      'ocorrencia',
+    ]),
   };
 }
 
@@ -387,7 +416,17 @@ export function buildPreviewRows(
   });
 }
 
-export function downloadTemplateWorkbook(): void {
+export function downloadTemplateWorkbook(tipoPlanilha: TipoPlanilha = 'vencidos'): void {
+  const label = TIPO_PLANILHA_LABELS[tipoPlanilha];
+  const sampleNote =
+    tipoPlanilha === 'avariados'
+      ? 'Embalagem amassada na doca'
+      : tipoPlanilha === 'recebimentos_matriz'
+        ? 'Recebimento transferência Matriz'
+        : tipoPlanilha === 'recebimentos_agroexpress'
+          ? 'Recebimento Agroexpress'
+          : 'Caixa lacrada aguardando descarte';
+
   const sampleData = [
     {
       'Descrição do Produto': 'Leite Condensado Integral 395g',
@@ -396,7 +435,7 @@ export function downloadTemplateWorkbook(): void {
       'Data de Validade': '15/10/2026',
       'Saldo Atual': 48,
       'Rua / Palete': 'Rua 04 · Palete B12',
-      Observações: 'Caixa lacrada aguardando descarte',
+      Observações: sampleNote,
     },
     {
       'Descrição do Produto': 'Farinha de Trigo Tipo 1 5kg',
@@ -421,13 +460,14 @@ export function downloadTemplateWorkbook(): void {
   ];
 
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Depósito 14');
-  XLSX.writeFile(workbook, 'modelo_deposito_14_vencidos.xlsx');
+  XLSX.utils.book_append_sheet(workbook, worksheet, label.slice(0, 31));
+  XLSX.writeFile(workbook, `modelo_deposito_14_${TIPO_PLANILHA_FILE_SLUGS[tipoPlanilha]}.xlsx`);
 }
 
-export function exportItemsToExcel(items: ExpiredItem[]): void {
-  const rows = items.map((item) => ({
+function mapItemsToExportRows(items: ExpiredItem[]) {
+  return items.map((item) => ({
     Depósito: item.deposito,
+    Planilha: TIPO_PLANILHA_LABELS[normalizeTipoPlanilha(item.tipoPlanilha)],
     'Descrição do Produto': item.descricao,
     Unidade: item.unidade,
     Lote: item.lote,
@@ -439,34 +479,86 @@ export function exportItemsToExcel(items: ExpiredItem[]): void {
     Origem: item.origemCadastro === 'planilha' ? 'Planilha' : 'Digitação Manual',
     Detalhes: item.observacoes || '',
   }));
+}
 
+const ITEM_SHEET_COLS = [
+  { wch: 14 },
+  { wch: 24 },
+  { wch: 36 },
+  { wch: 12 },
+  { wch: 16 },
+  { wch: 16 },
+  { wch: 14 },
+  { wch: 24 },
+  { wch: 22 },
+  { wch: 16 },
+  { wch: 18 },
+  { wch: 32 },
+];
+
+export function exportItemsToExcel(
+  items: ExpiredItem[],
+  tipoPlanilha: TipoPlanilha = 'vencidos',
+): void {
+  const rows = mapItemsToExportRows(items);
   const worksheet = XLSX.utils.json_to_sheet(rows);
-  worksheet['!cols'] = [
-    { wch: 14 },
-    { wch: 36 },
-    { wch: 12 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 14 },
-    { wch: 24 },
-    { wch: 22 },
-    { wch: 16 },
-    { wch: 18 },
-    { wch: 32 },
-  ];
+  worksheet['!cols'] = ITEM_SHEET_COLS;
 
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Itens Vencidos D14');
+  XLSX.utils.book_append_sheet(
+    workbook,
+    worksheet,
+    TIPO_PLANILHA_LABELS[tipoPlanilha].slice(0, 31),
+  );
   const todayStr = new Date().toISOString().slice(0, 10);
-  XLSX.writeFile(workbook, `deposito_14_itens_vencidos_${todayStr}.xlsx`);
+  XLSX.writeFile(
+    workbook,
+    `deposito_14_${TIPO_PLANILHA_FILE_SLUGS[tipoPlanilha]}_${todayStr}.xlsx`,
+  );
+}
+
+export function exportAllPlanilhasToExcel(items: ExpiredItem[]): void {
+  const workbook = XLSX.utils.book_new();
+
+  for (const tp of TIPO_PLANILHA_ORDER) {
+    const groupItems = items.filter((it) => normalizeTipoPlanilha(it.tipoPlanilha) === tp);
+    const rows =
+      groupItems.length > 0
+        ? mapItemsToExportRows(groupItems)
+        : [
+            {
+              Depósito: 'Depósito 14',
+              Planilha: TIPO_PLANILHA_LABELS[tp],
+              'Descrição do Produto': 'Nenhum item cadastrado nesta planilha',
+              Unidade: '',
+              Lote: '',
+              'Data de Validade': '',
+              'Saldo Atual': 0,
+              'Rua / Palete': '',
+              'Etapa Kanban': '',
+              Observação: '',
+              Origem: '',
+              Detalhes: '',
+            },
+          ];
+
+    const worksheet = XLSX.utils.json_to_sheet(rows);
+    worksheet['!cols'] = ITEM_SHEET_COLS;
+    XLSX.utils.book_append_sheet(workbook, worksheet, TIPO_PLANILHA_LABELS[tp].slice(0, 31));
+  }
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  XLSX.writeFile(workbook, `deposito_14_todas_planilhas_${todayStr}.xlsx`);
 }
 
 export function exportSelectedReportToExcel(
   items: ExpiredItem[],
   generatedBy?: string,
+  tipoPlanilha: TipoPlanilha = 'vencidos',
 ): void {
   if (items.length === 0) return;
 
+  const planilhaLabel = TIPO_PLANILHA_LABELS[tipoPlanilha];
   const totalSaldo = items.reduce((sum, item) => sum + item.saldoAtual, 0);
   const now = new Date();
   const emittedAt = now.toLocaleString('pt-BR', {
@@ -479,6 +571,7 @@ export function exportSelectedReportToExcel(
 
   const itemRows: Record<string, string | number>[] = items.map((item, idx) => ({
     '#': idx + 1,
+    Planilha: TIPO_PLANILHA_LABELS[normalizeTipoPlanilha(item.tipoPlanilha)],
     'Descrição do Produto': item.descricao || 'Sem descrição',
     Unidade: item.unidade || '',
     Lote: item.lote || '',
@@ -493,6 +586,7 @@ export function exportSelectedReportToExcel(
 
   itemRows.push({
     '#': '',
+    Planilha: '',
     'Descrição do Produto': 'TOTAL GERAL',
     Unidade: '',
     Lote: `${items.length} ${items.length === 1 ? 'item' : 'itens'}`,
@@ -508,6 +602,7 @@ export function exportSelectedReportToExcel(
   const itemsSheet = XLSX.utils.json_to_sheet(itemRows);
   itemsSheet['!cols'] = [
     { wch: 6 },
+    { wch: 24 },
     { wch: 38 },
     { wch: 12 },
     { wch: 16 },
@@ -545,7 +640,7 @@ export function exportSelectedReportToExcel(
   }
 
   const summaryRows: (string | number)[][] = [
-    ['Relatório de Itens Selecionados — Depósito 14', '', ''],
+    [`Relatório de Itens Selecionados — ${planilhaLabel} (Depósito 14)`, '', ''],
     ['Emitido em', emittedAt, ''],
     ['Emitido por', generatedBy || 'Equipe Depósito 14', ''],
     ['Total de itens selecionados', items.length, ''],
@@ -573,10 +668,13 @@ export function exportSelectedReportToExcel(
   XLSX.utils.book_append_sheet(workbook, itemsSheet, 'Itens Selecionados');
   XLSX.utils.book_append_sheet(workbook, summarySheet, 'Resumo');
   const todayStr = now.toISOString().slice(0, 10);
-  XLSX.writeFile(workbook, `deposito_14_relatorio_selecionados_${todayStr}.xlsx`);
+  XLSX.writeFile(
+    workbook,
+    `deposito_14_${TIPO_PLANILHA_FILE_SLUGS[tipoPlanilha]}_relatorio_${todayStr}.xlsx`,
+  );
 }
 
-export function exportExitsToExcel(exits: ItemExit[]): void {
+export function exportExitsToExcel(exits: ItemExit[], tipoPlanilha?: TipoPlanilha): void {
   const rows = exits.map((ex) => {
     const statusRec = normalizeStatusRecolhimento(ex.statusRecolhimento);
     const recolhidoEmText =
@@ -592,6 +690,7 @@ export function exportExitsToExcel(exits: ItemExit[]): void {
 
     return {
       Depósito: ex.deposito,
+      Planilha: TIPO_PLANILHA_LABELS[normalizeTipoPlanilha(ex.tipoPlanilha)],
       'Data da Saída': formatIsoToBrDate(ex.dataSaida),
       'Descrição do Produto': ex.descricao,
       Unidade: ex.unidade,
@@ -615,6 +714,7 @@ export function exportExitsToExcel(exits: ItemExit[]): void {
   const worksheet = XLSX.utils.json_to_sheet(rows);
   worksheet['!cols'] = [
     { wch: 14 },
+    { wch: 24 },
     { wch: 14 },
     { wch: 36 },
     { wch: 12 },
@@ -635,7 +735,9 @@ export function exportExitsToExcel(exits: ItemExit[]): void {
   ];
 
   const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, 'Saídas D14');
+  const sheetTitle = tipoPlanilha ? `Saídas ${TIPO_PLANILHA_LABELS[tipoPlanilha]}` : 'Saídas D14';
+  XLSX.utils.book_append_sheet(workbook, worksheet, sheetTitle.slice(0, 31));
   const todayStr = new Date().toISOString().slice(0, 10);
-  XLSX.writeFile(workbook, `deposito_14_saidas_${todayStr}.xlsx`);
+  const slug = tipoPlanilha ? TIPO_PLANILHA_FILE_SLUGS[tipoPlanilha] : 'todas_planilhas';
+  XLSX.writeFile(workbook, `deposito_14_saidas_${slug}_${todayStr}.xlsx`);
 }

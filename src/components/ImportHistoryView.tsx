@@ -1,8 +1,15 @@
 import { useMemo, useState } from 'react';
 import { Check, FileSpreadsheet, Trash2 } from 'lucide-react';
-import { ExpiredItem, ImportBatch, ItemExit } from '../types/inventory';
+import {
+  ExpiredItem,
+  ImportBatch,
+  ItemExit,
+  TIPO_PLANILHA_LABELS,
+  TipoPlanilha,
+} from '../types/inventory';
 
 interface ImportHistoryViewProps {
+  activePlanilha: TipoPlanilha;
   batches: ImportBatch[];
   items: ExpiredItem[];
   exits: ItemExit[];
@@ -16,6 +23,7 @@ interface ImportHistoryViewProps {
 }
 
 export function ImportHistoryView({
+  activePlanilha,
   batches,
   items,
   exits,
@@ -23,6 +31,7 @@ export function ImportHistoryView({
   onDeleteBatch,
   onDeleteAllImports,
 }: ImportHistoryViewProps) {
+  const planilhaLabel = TIPO_PLANILHA_LABELS[activePlanilha];
   const [confirmBatchId, setConfirmBatchId] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [busyBatchId, setBusyBatchId] = useState<string | null>(null);
@@ -116,11 +125,12 @@ export function ImportHistoryView({
         <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-4">
           <div className="max-w-md mx-auto space-y-1.5">
             <h3 className="font-display text-base font-semibold text-slate-900">
-              Nenhuma planilha importada no momento
+              Nenhuma planilha importada em {planilhaLabel}
             </h3>
             <p className="text-sm text-slate-500">
-              Quando você extrair itens de arquivos Excel ou CSV, os lotes importados aparecerão aqui
-              e poderão ser excluídos junto com suas saídas quando desejar enviar uma nova planilha.
+              Quando você extrair itens de arquivos Excel ou CSV para {planilhaLabel}, os lotes
+              importados aparecerão aqui e poderão ser excluídos quando desejar enviar uma nova
+              planilha.
             </p>
           </div>
           <button
@@ -149,11 +159,11 @@ export function ImportHistoryView({
         <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900">
-              Histórico de Importações — Depósito 14
+              Histórico de Importações — {planilhaLabel}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Ao excluir uma importação, o lote, os itens daquela planilha e os registros de saída
-              vinculados são removidos automaticamente.
+              Ao excluir uma importação de {planilhaLabel}, o lote, os itens e as saídas vinculadas
+              são removidos sem afetar as demais planilhas.
             </p>
           </div>
 

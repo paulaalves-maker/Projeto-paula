@@ -31,6 +31,20 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isValidTipoPlanilha(val) {
+      return val is string && val in ['vencidos', 'avariados', 'recebimentos_matriz', 'recebimentos_agroexpress'];
+    }
+
+    function isPlanilhaImmutable() {
+      return (!('tipoPlanilha' in existing()) && !('tipoPlanilha' in incoming())) ||
+        ('tipoPlanilha' in existing() && 'tipoPlanilha' in incoming() && incoming().tipoPlanilha == existing().tipoPlanilha);
+    }
+
+    function matchesParentPlanilha(parentData, exitData) {
+      return (!('tipoPlanilha' in parentData) && exitData.tipoPlanilha == 'vencidos') ||
+        ('tipoPlanilha' in parentData && exitData.tipoPlanilha == parentData.tipoPlanilha);
+    }
+
     function isValidExpiredItem(data) {
       let allowedKeys = [
         'descricao',
@@ -41,10 +55,12 @@ service cloud.firestore {
         'saldoAtual',
         'ruaPalete',
         'deposito',
+        'tipoPlanilha',
         'statusTratativa',
         'etapaKanban',
         'origemCadastro',
         'observacoes',
+        'fotosCount',
         'importBatchId',
         'ownerId',
         'createdAt',
@@ -74,23 +90,66 @@ service cloud.firestore {
         (data.saldoAtual is int || data.saldoAtual is float) && data.saldoAtual >= 0 && data.saldoAtual <= 10000000 &&
         data.ruaPalete is string && data.ruaPalete.size() <= 80 &&
         data.deposito is string && data.deposito == 'Depósito 14' &&
+        (!('tipoPlanilha' in data) || isValidTipoPlanilha(data.tipoPlanilha)) &&
         data.statusTratativa is string && data.statusTratativa in ['nenhuma', 'falta', 'sobra', 'avaria', 'pendente', 'em_separacao', 'descartado', 'devolvido'] &&
         (!('etapaKanban' in data) || (data.etapaKanban is string && data.etapaKanban in ['lote_ajustado', 'retirado_da_reserva', 'remessa_realizada'])) &&
         data.origemCadastro is string && data.origemCadastro in ['manual', 'planilha'] &&
         (!('observacoes' in data) || (data.observacoes is string && data.observacoes.size() <= 500)) &&
+        (!('fotosCount' in data) || (data.fotosCount is int && data.fotosCount >= 0 && data.fotosCount <= 20)) &&
         (!('importBatchId' in data) || (data.importBatchId is string && isValidId(data.importBatchId))) &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
+    function isValidItemPhoto(data) {
+      let allowedKeys = [
+        'dataUrl',
+        'nomeArquivo',
+        'tamanhoBytes',
+        'largura',
+        'altura',
+        'legenda',
+        'autorNome',
+        'ownerId',
+        'createdAt'
+      ];
+      let requiredKeys = [
+        'dataUrl',
+        'nomeArquivo',
+        'tamanhoBytes',
+        'largura',
+        'altura',
+        'autorNome',
+        'ownerId',
+        'createdAt'
+      ];
+
+      return data.keys().hasAll(requiredKeys) &&
+        data.keys().hasOnly(allowedKeys) &&
+        data.dataUrl is string &&
+        data.dataUrl.size() >= 30 &&
+        data.dataUrl.size() <= 280000 &&
+        data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$') &&
+        data.nomeArquivo is string && data.nomeArquivo.size() >= 1 && data.nomeArquivo.size() <= 160 &&
+        data.tamanhoBytes is int && data.tamanhoBytes >= 1 && data.tamanhoBytes <= 280000 &&
+        data.largura is int && data.largura >= 1 && data.largura <= 4096 &&
+        data.altura is int && data.altura >= 1 && data.altura <= 4096 &&
+        (!('legenda' in data) || (data.legenda is string && data.legenda.size() <= 160)) &&
+        data.autorNome is string && data.autorNome.size() >= 1 && data.autorNome.size() <= 120 &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.createdAt is timestamp;
+    }
+
     function isValidImportBatch(data) {
       let requiredKeys = ['nomeArquivo', 'totalLinhas', 'deposito', 'ownerId', 'createdAt'];
+      let allowedKeys = ['nomeArquivo', 'totalLinhas', 'deposito', 'tipoPlanilha', 'ownerId', 'createdAt'];
       return data.keys().hasAll(requiredKeys) &&
-        data.keys().hasOnly(requiredKeys) &&
+        data.keys().hasOnly(allowedKeys) &&
         data.nomeArquivo is string && data.nomeArquivo.size() >= 1 && data.nomeArquivo.size() <= 200 &&
         data.totalLinhas is int && data.totalLinhas >= 1 && data.totalLinhas <= 5000 &&
         data.deposito is string && data.deposito == 'Depósito 14' &&
+        (!('tipoPlanilha' in data) || isValidTipoPlanilha(data.tipoPlanilha)) &&
         data.ownerId is string && isValidId(data.ownerId) &&
         data.createdAt is timestamp;
     }
@@ -118,8 +177,11 @@ service cloud.firestore {
         'recolhidoEm',
         'observacaoRecolhimento',
         'deposito',
+        'tipoPlanilha',
+        'fotosCount',
         'ownerId',
-        'createdAt'
+        'createdAt',
+        'updatedAt'
       ];
       let requiredKeys = [
         'itemId',
@@ -159,6 +221,7 @@ service cloud.firestore {
           'devolucao_fornecedor',
           'doacao',
           'transferencia',
+          'expedicao',
           'consumo_interno',
           'ajuste_inventario'
         ] &&
@@ -184,8 +247,11 @@ service cloud.firestore {
           )
         ) &&
         data.deposito is string && data.deposito == 'Depósito 14' &&
+        (!('tipoPlanilha' in data) || isValidTipoPlanilha(data.tipoPlanilha)) &&
+        (!('fotosCount' in data) || (data.fotosCount is int && data.fotosCount >= 0 && data.fotosCount <= 20)) &&
         data.ownerId is string && isValidId(data.ownerId) &&
-        data.createdAt is timestamp;
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     match /expiredItems/{itemId} {
@@ -196,6 +262,7 @@ service cloud.firestore {
         isValidId(itemId) &&
         isValidExpiredItem(incoming()) &&
         'unidade' in incoming() &&
+        'tipoPlanilha' in incoming() &&
         incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
@@ -218,6 +285,7 @@ service cloud.firestore {
         existing().deposito == 'Depósito 14' &&
         incoming().ownerId == existing().ownerId &&
         incoming().deposito == existing().deposito &&
+        isPlanilhaImmutable() &&
         incoming().origemCadastro == existing().origemCadastro &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
@@ -225,6 +293,11 @@ service cloud.firestore {
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['saldoAtual', 'statusTratativa', 'updatedAt']) &&
             incoming().saldoAtual < existing().saldoAtual
+          ) ||
+          (
+            'tipoPlanilha' in existing() &&
+            existing().tipoPlanilha == 'avariados' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fotosCount', 'updatedAt'])
           ) ||
           (
             isBootstrappedAdmin() &&
@@ -249,6 +322,37 @@ service cloud.firestore {
         );
 
       allow delete: if isBootstrappedAdmin() && isValidId(itemId);
+
+      match /photos/{photoId} {
+        allow get: if isVerifiedUser() &&
+          isValidId(itemId) &&
+          isValidId(photoId) &&
+          get(/databases/$(database)/documents/expiredItems/$(itemId)).data.deposito == 'Depósito 14';
+
+        allow list: if isVerifiedUser() &&
+          isValidId(itemId) &&
+          get(/databases/$(database)/documents/expiredItems/$(itemId)).data.deposito == 'Depósito 14';
+
+        allow create: if isVerifiedUser() &&
+          isValidId(itemId) &&
+          isValidId(photoId) &&
+          isValidItemPhoto(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          existsAfter(/databases/$(database)/documents/expiredItems/$(itemId)) &&
+          getAfter(/databases/$(database)/documents/expiredItems/$(itemId)).data.deposito == 'Depósito 14' &&
+          getAfter(/databases/$(database)/documents/expiredItems/$(itemId)).data.tipoPlanilha == 'avariados' &&
+          getAfter(/databases/$(database)/documents/expiredItems/$(itemId)).data.updatedAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isValidId(itemId) &&
+          isValidId(photoId) &&
+          (
+            isBootstrappedAdmin() ||
+            (isVerifiedUser() && existing().ownerId == request.auth.uid)
+          );
+      }
     }
 
     match /importBatches/{batchId} {
@@ -258,6 +362,7 @@ service cloud.firestore {
       allow create: if isBootstrappedAdmin() &&
         isValidId(batchId) &&
         isValidImportBatch(incoming()) &&
+        'tipoPlanilha' in incoming() &&
         incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time;
 
@@ -272,11 +377,14 @@ service cloud.firestore {
       allow create: if isVerifiedUser() &&
         isValidId(exitId) &&
         isValidItemExit(incoming()) &&
+        'tipoPlanilha' in incoming() &&
         incoming().statusRecolhimento == 'aguardando_recolhimento' &&
         incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time) &&
         exists(/databases/$(database)/documents/expiredItems/$(incoming().itemId)) &&
         get(/databases/$(database)/documents/expiredItems/$(incoming().itemId)).data.deposito == 'Depósito 14' &&
+        matchesParentPlanilha(get(/databases/$(database)/documents/expiredItems/$(incoming().itemId)).data, incoming()) &&
         getAfter(/databases/$(database)/documents/expiredItems/$(incoming().itemId)).data.saldoAtual == incoming().saldoPosterior &&
         getAfter(/databases/$(database)/documents/expiredItems/$(incoming().itemId)).data.updatedAt == request.time;
 
@@ -284,32 +392,71 @@ service cloud.firestore {
         isValidId(exitId) &&
         isValidItemExit(incoming()) &&
         existing().deposito == 'Depósito 14' &&
+        isPlanilhaImmutable() &&
         incoming().itemId == existing().itemId &&
         incoming().deposito == existing().deposito &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'statusRecolhimento',
-          'recolhidoPor',
-          'recolhidoPorUid',
-          'recolhidoEm',
-          'observacaoRecolhimento'
-        ]) &&
         (
           (
-            (!('statusRecolhimento' in existing()) || existing().statusRecolhimento == 'aguardando_recolhimento') &&
-            incoming().statusRecolhimento == 'recolhido' &&
-            incoming().recolhidoPorUid == request.auth.uid &&
-            incoming().recolhidoEm == request.time
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'statusRecolhimento',
+              'recolhidoPor',
+              'recolhidoPorUid',
+              'recolhidoEm',
+              'observacaoRecolhimento'
+            ]) &&
+            (
+              (
+                (!('statusRecolhimento' in existing()) || existing().statusRecolhimento == 'aguardando_recolhimento') &&
+                incoming().statusRecolhimento == 'recolhido' &&
+                incoming().recolhidoPorUid == request.auth.uid &&
+                incoming().recolhidoEm == request.time
+              ) ||
+              (
+                isBootstrappedAdmin() &&
+                existing().statusRecolhimento == 'recolhido' &&
+                incoming().statusRecolhimento == 'aguardando_recolhimento'
+              )
+            )
           ) ||
           (
-            isBootstrappedAdmin() &&
-            existing().statusRecolhimento == 'recolhido' &&
-            incoming().statusRecolhimento == 'aguardando_recolhimento'
+            incoming().diff(existing()).affectedKeys().hasOnly(['fotosCount', 'updatedAt']) &&
+            incoming().updatedAt == request.time
           )
         );
 
       allow delete: if isBootstrappedAdmin() && isValidId(exitId);
+
+      match /photos/{photoId} {
+        allow get: if isVerifiedUser() &&
+          isValidId(exitId) &&
+          isValidId(photoId) &&
+          get(/databases/$(database)/documents/itemExits/$(exitId)).data.deposito == 'Depósito 14';
+
+        allow list: if isVerifiedUser() &&
+          isValidId(exitId) &&
+          get(/databases/$(database)/documents/itemExits/$(exitId)).data.deposito == 'Depósito 14';
+
+        allow create: if isVerifiedUser() &&
+          isValidId(exitId) &&
+          isValidId(photoId) &&
+          isValidItemPhoto(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          existsAfter(/databases/$(database)/documents/itemExits/$(exitId)) &&
+          getAfter(/databases/$(database)/documents/itemExits/$(exitId)).data.deposito == 'Depósito 14' &&
+          getAfter(/databases/$(database)/documents/itemExits/$(exitId)).data.updatedAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isValidId(exitId) &&
+          isValidId(photoId) &&
+          (
+            isBootstrappedAdmin() ||
+            (isVerifiedUser() && existing().ownerId == request.auth.uid)
+          );
+      }
     }
   }
 }

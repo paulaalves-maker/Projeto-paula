@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownUp,
+  Camera,
   Check,
   Download,
   FileSpreadsheet,
@@ -19,11 +20,17 @@ import {
   ExpiredItem,
   STATUS_LABELS,
   StatusTratativa,
+  TIPO_PLANILHA_LABELS,
+  TipoPlanilha,
   formatExpirationStatus,
   formatIsoToBrDate,
   formatNumberPtBr,
 } from '../types/inventory';
-import { exportItemsToExcel, exportSelectedReportToExcel } from '../utils/spreadsheet';
+import {
+  exportAllPlanilhasToExcel,
+  exportItemsToExcel,
+  exportSelectedReportToExcel,
+} from '../utils/spreadsheet';
 import { SelectedItemsReportModal } from './SelectedItemsReportModal';
 
 export interface InventoryPresetFilter {
@@ -33,7 +40,9 @@ export interface InventoryPresetFilter {
 }
 
 interface InventoryTableProps {
+  activePlanilha: TipoPlanilha;
   items: ExpiredItem[];
+  allItems: ExpiredItem[];
   loading: boolean;
   locationFilter: string;
   canEdit?: boolean;
@@ -56,7 +65,9 @@ interface InventoryTableProps {
 type SortKey = 'dataValidade' | 'saldoAtual' | 'descricao' | 'ruaPalete';
 
 export function InventoryTable({
+  activePlanilha,
   items,
+  allItems,
   loading,
   locationFilter,
   canEdit = true,
@@ -75,6 +86,7 @@ export function InventoryTable({
   onGoManual,
   onGoSpreadsheet,
 }: InventoryTableProps) {
+  const planilhaLabel = TIPO_PLANILHA_LABELS[activePlanilha];
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'todos' | 'ocorrencias' | StatusTratativa>('todos');
   const [onlyWithBalance, setOnlyWithBalance] = useState(false);
@@ -246,10 +258,11 @@ export function InventoryTable({
       <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-4">
         <div className="max-w-md mx-auto space-y-2">
           <h3 className="font-display text-base font-semibold text-slate-900">
-            Nenhum item vencido cadastrado no Depósito 14
+            Nenhum item cadastrado em {planilhaLabel}
           </h3>
           <p className="text-sm text-slate-500">
-            Comece digitando os campos do primeiro produto ou importe diretamente de uma planilha Excel/CSV.
+            Comece digitando os campos do primeiro produto ou importe uma planilha Excel/CSV para{' '}
+            {planilhaLabel}.
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -346,12 +359,24 @@ export function InventoryTable({
 
             <button
               type="button"
-              onClick={() => exportItemsToExcel(filteredItems)}
+              onClick={() => exportItemsToExcel(filteredItems, activePlanilha)}
               disabled={filteredItems.length === 0}
+              title={`Exportar planilha ${planilhaLabel} para Excel`}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Exportar Excel</span>
+              <span>Exportar {planilhaLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => exportAllPlanilhasToExcel(allItems)}
+              disabled={allItems.length === 0}
+              title="Exportar Vencidos, Avariados, Recebimentos Matriz e Recebimentos Agroexpress em um arquivo com 4 abas"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Exportar 4 Planilhas</span>
             </button>
           </div>
         </div>
@@ -406,7 +431,9 @@ export function InventoryTable({
 
                 <button
                   type="button"
-                  onClick={() => exportSelectedReportToExcel(selectedItemsList, currentUserLabel)}
+                  onClick={() =>
+                    exportSelectedReportToExcel(selectedItemsList, currentUserLabel, activePlanilha)
+                  }
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -562,6 +589,9 @@ export function InventoryTable({
                       <ArrowDownUp className="w-3 h-3 text-slate-400" />
                     </button>
                   </th>
+                  {activePlanilha === 'avariados' && (
+                    <th className="py-2.5 px-3 min-w-[100px]">Fotos</th>
+                  )}
                   <th className="py-2.5 px-3 min-w-[165px]">Etapa Kanban</th>
                   <th className="py-2.5 px-3 min-w-[145px]">Observação</th>
                   <th className="py-2.5 px-3 w-36 text-right">Ações</th>
@@ -639,6 +669,29 @@ export function InventoryTable({
                       <td className="py-2.5 px-3 font-mono text-slate-800">
                         {item.ruaPalete || '—'}
                       </td>
+                      {activePlanilha === 'avariados' && (
+                        <td className="py-2.5 px-3">
+                          <button
+                            type="button"
+                            onClick={() => onInspectItem(item)}
+                            title={
+                              (item.fotosCount ?? 0) > 0
+                                ? `Ver ou adicionar fotos (${item.fotosCount})`
+                                : 'Adicionar fotos da avaria'
+                            }
+                            className={`inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                              (item.fotosCount ?? 0) > 0
+                                ? 'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-100'
+                                : 'text-slate-600 bg-white border-slate-200 hover:bg-slate-50 hover:text-slate-900'
+                            }`}
+                          >
+                            <Camera className="w-3.5 h-3.5 shrink-0" />
+                            <span className="font-mono tabular-nums">
+                              {(item.fotosCount ?? 0) > 0 ? item.fotosCount : '+ Foto'}
+                            </span>
+                          </button>
+                        </td>
+                      )}
                       <td className="py-2.5 px-3">
                         {canEdit ? (
                           <select
@@ -771,6 +824,7 @@ export function InventoryTable({
       {reportModalOpen && selectedItemsList.length > 0 && (
         <SelectedItemsReportModal
           items={selectedItemsList}
+          activePlanilha={activePlanilha}
           generatedBy={currentUserLabel}
           onClose={() => setReportModalOpen(false)}
         />

@@ -4,21 +4,29 @@ import {
   EXIT_FIELD_LIMITS,
   ExpiredItem,
   ItemExitInput,
+  ItemPhotoInput,
   MOTIVO_SAIDA_LABELS,
   MotivoSaida,
+  PHOTO_LIMITS,
   STATUS_LABELS,
   StatusTratativa,
+  TIPO_PLANILHA_LABELS,
+  TipoPlanilha,
   formatIsoToBrDate,
   formatNumberPtBr,
+  getDefaultMotivoSaida,
   normalizeObservacaoStatus,
+  normalizeTipoPlanilha,
   validateItemExitInput,
 } from '../types/inventory';
+import { ItemPhotosSection } from './ItemPhotosSection';
 
 interface RegisterExitModalProps {
+  activePlanilha: TipoPlanilha;
   items: ExpiredItem[];
   initialItem: ExpiredItem | null;
   defaultResponsavel: string;
-  onConfirm: (input: ItemExitInput) => Promise<void>;
+  onConfirm: (input: ItemExitInput, stagedPhotos?: ItemPhotoInput[]) => Promise<void>;
   onClose: () => void;
 }
 
@@ -31,12 +39,17 @@ function getTodayIso(): string {
 }
 
 export function RegisterExitModal({
+  activePlanilha,
   items,
   initialItem,
   defaultResponsavel,
   onConfirm,
   onClose,
 }: RegisterExitModalProps) {
+  const effectivePlanilha = initialItem
+    ? normalizeTipoPlanilha(initialItem.tipoPlanilha)
+    : activePlanilha;
+
   const availableItems = useMemo(
     () => items.filter((item) => item.saldoAtual > 0),
     [items],
@@ -67,7 +80,9 @@ export function RegisterExitModal({
   const [quantidadeText, setQuantidadeText] = useState<string>(
     initialItem ? String(initialItem.saldoAtual) : '',
   );
-  const [motivoSaida, setMotivoSaida] = useState<MotivoSaida>('descarte');
+  const [motivoSaida, setMotivoSaida] = useState<MotivoSaida>(() =>
+    getDefaultMotivoSaida(effectivePlanilha),
+  );
   const [dataSaida, setDataSaida] = useState<string>(getTodayIso());
   const [responsavel, setResponsavel] = useState<string>(defaultResponsavel);
   const [documentoRef, setDocumentoRef] = useState<string>('');
@@ -78,6 +93,7 @@ export function RegisterExitModal({
     ),
   );
   const [statusEditedManually, setStatusEditedManually] = useState(false);
+  const [stagedPhotos, setStagedPhotos] = useState<ItemPhotoInput[]>([]);
 
   const [errors, setErrors] = useState<Partial<Record<keyof ItemExitInput, string>>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -138,7 +154,7 @@ export function RegisterExitModal({
 
     setSubmitting(true);
     try {
-      await onConfirm(payload);
+      await onConfirm(payload, stagedPhotos);
       onClose();
     } catch (err) {
       setSubmitError(
@@ -161,10 +177,11 @@ export function RegisterExitModal({
             <PackageMinus className="w-5 h-5 text-blue-700 shrink-0" />
             <div>
               <h2 className="font-display text-lg font-semibold text-slate-900">
-                Registrar Saída — Depósito 14
+                Registrar Saída — {TIPO_PLANILHA_LABELS[effectivePlanilha]}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                A baixa reduz o saldo e fica como Aguardando recolhimento até a equipe de separação confirmar a retirada física.
+                A baixa reduz o saldo em {TIPO_PLANILHA_LABELS[effectivePlanilha]} e fica como
+                Aguardando recolhimento até a equipe de separação confirmar a retirada física.
               </p>
             </div>
           </div>
@@ -405,6 +422,30 @@ export function RegisterExitModal({
                 onChange={(e) => setObservacoes(e.target.value)}
                 placeholder="Detalhes da coleta, transportadora, lacre ou destino final..."
                 className="w-full px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700 resize-none"
+              />
+            </div>
+
+            <div className="sm:col-span-2 pt-2 border-t border-slate-100">
+              <ItemPhotosSection
+                mode="staged"
+                title="Fotos da Saída"
+                emptyTitle="Nenhuma foto anexada a esta saída"
+                emptyHint={`Anexe evidências da separação, palete, lacre ou carregamento (até ${PHOTO_LIMITS.maxPerItem} fotos)`}
+                captionPlaceholder="Legenda opcional da saída..."
+                photos={stagedPhotos}
+                onAddPhotos={(added) =>
+                  setStagedPhotos((prev) =>
+                    [...prev, ...added].slice(0, PHOTO_LIMITS.maxPerItem),
+                  )
+                }
+                onRemovePhoto={(idx) =>
+                  setStagedPhotos((prev) => prev.filter((_, i) => i !== idx))
+                }
+                onUpdateCaption={(idx, legenda) =>
+                  setStagedPhotos((prev) =>
+                    prev.map((p, i) => (i === idx ? { ...p, legenda } : p)),
+                  )
+                }
               />
             </div>
           </div>

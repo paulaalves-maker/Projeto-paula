@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Camera,
   Columns3,
   FileSpreadsheet,
   GripVertical,
@@ -19,12 +20,15 @@ import {
   ExpiredItem,
   STATUS_LABELS,
   StatusTratativa,
+  TIPO_PLANILHA_LABELS,
+  TipoPlanilha,
   formatExpirationStatus,
   formatIsoToBrDate,
   formatNumberPtBr,
 } from '../types/inventory';
 
 interface KanbanBoardViewProps {
+  activePlanilha: TipoPlanilha;
   items: ExpiredItem[];
   loading: boolean;
   locationFilter: string;
@@ -47,6 +51,7 @@ const COLUMN_NUMBERS: Record<EtapaKanban, string> = {
 type KanbanLayoutMode = 'colunas' | 'faixas';
 
 export function KanbanBoardView({
+  activePlanilha,
   items,
   loading,
   locationFilter,
@@ -59,6 +64,7 @@ export function KanbanBoardView({
   onGoManual,
   onGoSpreadsheet,
 }: KanbanBoardViewProps) {
+  const planilhaLabel = TIPO_PLANILHA_LABELS[activePlanilha];
   const [layoutMode, setLayoutMode] = useState<KanbanLayoutMode>('colunas');
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'todos' | StatusTratativa>('todos');
@@ -177,11 +183,11 @@ export function KanbanBoardView({
       <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-4">
         <div className="max-w-md mx-auto space-y-2">
           <h3 className="font-display text-base font-semibold text-slate-900">
-            Nenhum item no fluxo Kanban do Depósito 14
+            Nenhum item no fluxo Kanban de {planilhaLabel}
           </h3>
           <p className="text-sm text-slate-500">
-            Cadastre itens manualmente ou extraia de uma planilha para acompanhá-los nas etapas Lote
-            Ajustado, Retirado da Reserva e Remessa Realizada.
+            Cadastre itens manualmente ou extraia de uma planilha em {planilhaLabel} para acompanhá-los
+            nas etapas Ajustar Lote, Retirado da Reserva e Remessa Realizada.
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -321,6 +327,25 @@ export function KanbanBoardView({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {activePlanilha === 'avariados' && (
+              <button
+                type="button"
+                onClick={() => onInspectItem(item)}
+                title={
+                  (item.fotosCount ?? 0) > 0
+                    ? `Ver ou adicionar fotos (${item.fotosCount})`
+                    : 'Adicionar fotos da avaria'
+                }
+                className={`inline-flex items-center gap-1 px-1.5 py-1 text-[11px] font-mono rounded cursor-pointer ${
+                  (item.fotosCount ?? 0) > 0
+                    ? 'text-blue-700 bg-blue-50 hover:bg-blue-100'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                <Camera className="w-3.5 h-3.5" />
+                {(item.fotosCount ?? 0) > 0 && <span>{item.fotosCount}</span>}
+              </button>
+            )}
             <button
               type="button"
               disabled={item.saldoAtual <= 0}

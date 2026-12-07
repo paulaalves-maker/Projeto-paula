@@ -3,6 +3,51 @@ import { Timestamp } from 'firebase/firestore';
 export type StatusTratativa = 'nenhuma' | 'falta' | 'sobra' | 'avaria';
 export type EtapaKanban = 'lote_ajustado' | 'retirado_da_reserva' | 'remessa_realizada';
 export type OrigemCadastro = 'manual' | 'planilha';
+export type TipoPlanilha =
+  | 'vencidos'
+  | 'avariados'
+  | 'recebimentos_matriz'
+  | 'recebimentos_agroexpress';
+
+export const TIPO_PLANILHA_ORDER: TipoPlanilha[] = [
+  'vencidos',
+  'avariados',
+  'recebimentos_matriz',
+  'recebimentos_agroexpress',
+];
+
+export const TIPO_PLANILHA_LABELS: Record<TipoPlanilha, string> = {
+  vencidos: 'Vencidos',
+  avariados: 'Avariados',
+  recebimentos_matriz: 'Recebimentos Matriz',
+  recebimentos_agroexpress: 'Recebimentos Agroexpress',
+};
+
+export const TIPO_PLANILHA_SHORT_LABELS: Record<TipoPlanilha, string> = {
+  vencidos: 'Vencidos',
+  avariados: 'Avariados',
+  recebimentos_matriz: 'Rec. Matriz',
+  recebimentos_agroexpress: 'Rec. Agroexpress',
+};
+
+export const TIPO_PLANILHA_FILE_SLUGS: Record<TipoPlanilha, string> = {
+  vencidos: 'vencidos',
+  avariados: 'avariados',
+  recebimentos_matriz: 'recebimentos_matriz',
+  recebimentos_agroexpress: 'recebimentos_agroexpress',
+};
+
+export function normalizeTipoPlanilha(value: unknown): TipoPlanilha {
+  if (
+    value === 'vencidos' ||
+    value === 'avariados' ||
+    value === 'recebimentos_matriz' ||
+    value === 'recebimentos_agroexpress'
+  ) {
+    return value;
+  }
+  return 'vencidos';
+}
 
 export const DEPOSITO_PADRAO = 'Depósito 14' as const;
 export const ADMIN_EMAIL = 'paula.alves@plantebemtec.com.br' as const;
@@ -46,6 +91,36 @@ export const STANDARD_UNITS = [
   'DZ',
 ] as const;
 
+export const PHOTO_LIMITS = {
+  maxPerItem: 6,
+  maxBytes: 280000,
+  maxFilename: 160,
+  maxCaption: 160,
+  maxAuthor: 120,
+} as const;
+
+export interface ItemPhoto {
+  id: string;
+  dataUrl: string;
+  nomeArquivo: string;
+  tamanhoBytes: number;
+  largura: number;
+  altura: number;
+  legenda?: string;
+  autorNome: string;
+  ownerId: string;
+  createdAt: Timestamp | null;
+}
+
+export interface ItemPhotoInput {
+  dataUrl: string;
+  nomeArquivo: string;
+  tamanhoBytes: number;
+  largura: number;
+  altura: number;
+  legenda?: string;
+}
+
 export interface ExpiredItem {
   id: string;
   descricao: string;
@@ -55,10 +130,12 @@ export interface ExpiredItem {
   saldoAtual: number;
   ruaPalete: string;
   deposito: typeof DEPOSITO_PADRAO;
+  tipoPlanilha: TipoPlanilha;
   statusTratativa: StatusTratativa;
   etapaKanban: EtapaKanban;
   origemCadastro: OrigemCadastro;
   observacoes?: string;
+  fotosCount?: number;
   importBatchId?: string;
   ownerId: string;
   createdAt: Timestamp | null;
@@ -72,6 +149,7 @@ export interface ExpiredItemInput {
   dataValidade: string;
   saldoAtual: number;
   ruaPalete: string;
+  tipoPlanilha?: TipoPlanilha;
   statusTratativa: StatusTratativa;
   etapaKanban?: EtapaKanban;
   observacoes?: string;
@@ -82,6 +160,7 @@ export interface ImportBatch {
   nomeArquivo: string;
   totalLinhas: number;
   deposito: typeof DEPOSITO_PADRAO;
+  tipoPlanilha: TipoPlanilha;
   ownerId: string;
   createdAt: Timestamp | null;
 }
@@ -127,6 +206,7 @@ export function sanitizeItemInput(input: ExpiredItemInput): ExpiredItemInput {
       ? Math.min(FIELD_LIMITS.saldoMax, Math.max(FIELD_LIMITS.saldoMin, Math.round(input.saldoAtual * 1000) / 1000))
       : 0,
     ruaPalete: input.ruaPalete.trim().slice(0, FIELD_LIMITS.ruaPaleteMax),
+    tipoPlanilha: input.tipoPlanilha ? normalizeTipoPlanilha(input.tipoPlanilha) : undefined,
     statusTratativa: normalizeObservacaoStatus(input.statusTratativa),
     etapaKanban: input.etapaKanban || 'lote_ajustado',
     observacoes: input.observacoes ? input.observacoes.trim().slice(0, FIELD_LIMITS.observacoesMax) : '',
@@ -135,11 +215,12 @@ export function sanitizeItemInput(input: ExpiredItemInput): ExpiredItemInput {
 
 export function validateExpiredItemInput(
   raw: ExpiredItemInput,
-  options?: { allowBlankFields?: boolean },
+  options?: { allowBlankFields?: boolean; allowBlankValidade?: boolean },
 ): ValidationResult {
   const data = sanitizeItemInput(raw);
   const errors: Partial<Record<keyof ExpiredItemInput, string>> = {};
   const allowBlank = Boolean(options?.allowBlankFields);
+  const allowBlankValidade = allowBlank || Boolean(options?.allowBlankValidade);
 
   if (!allowBlank && (!data.descricao || data.descricao.length < FIELD_LIMITS.descricaoMin)) {
     errors.descricao = 'Informe a descrição do produto.';
@@ -168,7 +249,7 @@ export function validateExpiredItemInput(
         errors.dataValidade = 'Data de validade inexistente.';
       }
     }
-  } else if (!allowBlank) {
+  } else if (!allowBlankValidade) {
     errors.dataValidade = 'Data inválida (use AAAA-MM-DD).';
   }
 
@@ -263,6 +344,7 @@ export type MotivoSaida =
   | 'devolucao_fornecedor'
   | 'doacao'
   | 'transferencia'
+  | 'expedicao'
   | 'consumo_interno'
   | 'ajuste_inventario';
 
@@ -271,9 +353,17 @@ export const MOTIVO_SAIDA_LABELS: Record<MotivoSaida, string> = {
   devolucao_fornecedor: 'Devolução ao Fornecedor',
   doacao: 'Doação',
   transferencia: 'Transferência',
+  expedicao: 'Expedição / Remessa',
   consumo_interno: 'Consumo Interno',
   ajuste_inventario: 'Ajuste de Inventário',
 };
+
+export function getDefaultMotivoSaida(tipoPlanilha: TipoPlanilha): MotivoSaida {
+  if (tipoPlanilha === 'recebimentos_matriz' || tipoPlanilha === 'recebimentos_agroexpress') {
+    return 'expedicao';
+  }
+  return 'descarte';
+}
 
 export type StatusRecolhimento = 'aguardando_recolhimento' | 'recolhido';
 
@@ -317,8 +407,11 @@ export interface ItemExit {
   recolhidoEm?: Timestamp | null;
   observacaoRecolhimento?: string;
   deposito: typeof DEPOSITO_PADRAO;
+  tipoPlanilha: TipoPlanilha;
+  fotosCount?: number;
   ownerId: string;
   createdAt: Timestamp | null;
+  updatedAt?: Timestamp | null;
 }
 
 export interface ItemExitInput {

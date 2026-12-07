@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Calendar,
+  Camera,
   Check,
   CheckCircle2,
   Clock,
@@ -10,33 +11,43 @@ import {
   Pencil,
   X,
 } from 'lucide-react';
+import { addItemPhotos, deleteItemPhoto, subscribeItemPhotos } from '../services/inventoryService';
 import {
   ETAPA_KANBAN_LABELS,
   ETAPA_KANBAN_ORDER,
   EtapaKanban,
   ExpiredItem,
   ItemExit,
+  ItemPhoto,
+  ItemPhotoInput,
   MOTIVO_SAIDA_LABELS,
   STATUS_LABELS,
   StatusTratativa,
+  TIPO_PLANILHA_LABELS,
   formatExpirationStatus,
   formatIsoToBrDate,
   formatNumberPtBr,
   normalizeObservacaoStatus,
   normalizeStatusRecolhimento,
+  normalizeTipoPlanilha,
 } from '../types/inventory';
+import { ItemPhotosSection } from './ItemPhotosSection';
 
 interface ItemDetailDrawerProps {
   item: ExpiredItem | null;
   exits: ItemExit[];
   canEdit: boolean;
+  isAdmin: boolean;
+  currentUid: string;
   defaultCollectorName: string;
   onClose: () => void;
   onRegisterExit: (item: ExpiredItem) => void;
   onEditItem: (item: ExpiredItem) => void;
+  onOpenExitPhotos: (exit: ItemExit) => void;
   onConfirmExitCollection: (exitId: string, recolhidoPor: string) => Promise<void>;
   onChangeStatus: (itemId: string, status: StatusTratativa) => Promise<void>;
   onChangeKanbanStage: (itemId: string, stage: EtapaKanban) => Promise<void>;
+  onNotify?: (msg: string) => void;
 }
 
 const OBS_OPTIONS: StatusTratativa[] = ['nenhuma', 'falta', 'sobra', 'avaria'];
@@ -45,17 +56,47 @@ export function ItemDetailDrawer({
   item,
   exits,
   canEdit,
+  isAdmin,
+  currentUid,
   defaultCollectorName,
   onClose,
   onRegisterExit,
   onEditItem,
+  onOpenExitPhotos,
   onConfirmExitCollection,
   onChangeStatus,
   onChangeKanbanStage,
+  onNotify,
 }: ItemDetailDrawerProps) {
   const [updatingStage, setUpdatingStage] = useState(false);
   const [updatingObs, setUpdatingObs] = useState(false);
   const [confirmingExitId, setConfirmingExitId] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<ItemPhoto[]>([]);
+  const [loadingPhotos, setLoadingPhotos] = useState(false);
+
+  const isAvariadosItem = Boolean(
+    item && normalizeTipoPlanilha(item.tipoPlanilha) === 'avariados',
+  );
+
+  useEffect(() => {
+    if (!item || !isAvariadosItem) {
+      setPhotos([]);
+      setLoadingPhotos(false);
+      return;
+    }
+    setLoadingPhotos(true);
+    const unsub = subscribeItemPhotos(
+      item.id,
+      (nextPhotos) => {
+        setPhotos(nextPhotos);
+        setLoadingPhotos(false);
+      },
+      () => {
+        setLoadingPhotos(false);
+      },
+    );
+    return () => unsub();
+  }, [item, isAvariadosItem]);
 
   useEffect(() => {
     if (!item) return;
@@ -72,6 +113,26 @@ export function ItemDetailDrawer({
   }, [exits, item]);
 
   if (!item) return null;
+
+  async function handleUploadPhotos(newPhotos: ItemPhotoInput[]) {
+    if (!item) return;
+    await addItemPhotos(
+      item.id,
+      currentUid,
+      defaultCollectorName || 'Operador',
+      photos.length,
+      newPhotos,
+    );
+    onNotify?.(
+      newPhotos.length === 1 ? 'Foto anexada ao item avariado.' : `${newPhotos.length} fotos anexadas ao item avariado.`,
+    );
+  }
+
+  async function handleDeletePhoto(photo: ItemPhoto) {
+    if (!item) return;
+    await deleteItemPhoto(item.id, photo.id, Math.max(0, photos.length - 1));
+    onNotify?.('Foto removida.');
+  }
 
   const exp = formatExpirationStatus(item.dataValidade);
   const currentObs = normalizeObservacaoStatus(item.statusTratativa);
@@ -117,6 +178,8 @@ export function ItemDetailDrawer({
           <div className="min-w-0 space-y-1">
             <div className="text-xs text-slate-500 flex items-center gap-1.5">
               <span>Depósito 14</span>
+              <span aria-hidden="true">·</span>
+              <span>{TIPO_PLANILHA_LABELS[normalizeTipoPlanilha(item.tipoPlanilha)]}</span>
               <span aria-hidden="true">·</span>
               <span>{item.origemCadastro === 'planilha' ? 'Planilha' : 'Manual'}</span>
             </div>
@@ -195,6 +258,20 @@ export function ItemDetailDrawer({
               </div>
             )}
           </div>
+
+          {isAvariadosItem && (
+            <div className="pt-1 pb-1 border-b border-slate-100">
+              <ItemPhotosSection
+                mode="saved"
+                photos={photos}
+                loading={loadingPhotos}
+                currentUid={currentUid}
+                isAdmin={isAdmin}
+                onUploadPhotos={handleUploadPhotos}
+                onDeletePhoto={handleDeletePhoto}
+              />
+            </div>
+          )}
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
@@ -284,9 +361,27 @@ export function ItemDetailDrawer({
                         <span className="font-mono font-semibold text-slate-900 tabular-nums">
                           -{formatNumberPtBr(ex.quantidadeSaida)} {ex.unidade || ''}
                         </span>
-                        <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                          {formatIsoToBrDate(ex.dataSaida)}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onOpenExitPhotos(ex)}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border transition-colors whitespace-nowrap cursor-pointer ${
+                              (ex.fotosCount ?? 0) > 0
+                                ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            <Camera className="w-3 h-3 shrink-0" />
+                            <span className="tabular-nums">
+                              {(ex.fotosCount ?? 0) > 0
+                                ? `${ex.fotosCount} ${ex.fotosCount === 1 ? 'foto' : 'fotos'}`
+                                : '+ Foto'}
+                            </span>
+                          </button>
+                          <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                            {formatIsoToBrDate(ex.dataSaida)}
+                          </span>
+                        </div>
                       </div>
                       <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-x-1.5">
                         <span>{MOTIVO_SAIDA_LABELS[ex.motivoSaida]}</span>

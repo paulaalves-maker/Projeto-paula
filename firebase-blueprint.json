@@ -43,6 +43,12 @@
           "enum": ["Depósito 14"],
           "maxLength": 30
         },
+        "tipoPlanilha": {
+          "type": "string",
+          "description": "Planilha de controle do item (Vencidos, Avariados, Recebimentos Matriz ou Recebimentos Agroexpress)",
+          "enum": ["vencidos", "avariados", "recebimentos_matriz", "recebimentos_agroexpress"],
+          "maxLength": 40
+        },
         "statusTratativa": {
           "type": "string",
           "description": "Observação do item (Sem observação, Falta, Sobra ou Avaria)",
@@ -65,6 +71,10 @@
           "type": "string",
           "description": "Observações operacionais adicionais",
           "maxLength": 500
+        },
+        "fotosCount": {
+          "type": "integer",
+          "description": "Quantidade de fotos anexadas ao item na planilha Avariados"
         },
         "importBatchId": {
           "type": "string",
@@ -125,6 +135,12 @@
           "description": "Identificação do depósito",
           "enum": ["Depósito 14"],
           "maxLength": 30
+        },
+        "tipoPlanilha": {
+          "type": "string",
+          "description": "Planilha de destino do lote importado",
+          "enum": ["vencidos", "avariados", "recebimentos_matriz", "recebimentos_agroexpress"],
+          "maxLength": 40
         },
         "ownerId": {
           "type": "string",
@@ -201,12 +217,13 @@
         },
         "motivoSaida": {
           "type": "string",
-          "description": "Motivo da saída do item vencido",
+          "description": "Motivo da saída do item",
           "enum": [
             "descarte",
             "devolucao_fornecedor",
             "doacao",
             "transferencia",
+            "expedicao",
             "consumo_interno",
             "ajuste_inventario"
           ],
@@ -271,6 +288,16 @@
           "enum": ["Depósito 14"],
           "maxLength": 30
         },
+        "tipoPlanilha": {
+          "type": "string",
+          "description": "Planilha de origem do item da saída",
+          "enum": ["vencidos", "avariados", "recebimentos_matriz", "recebimentos_agroexpress"],
+          "maxLength": 40
+        },
+        "fotosCount": {
+          "type": "integer",
+          "description": "Quantidade de fotos anexadas à saída do item"
+        },
         "ownerId": {
           "type": "string",
           "description": "UID do usuário responsável pelo registro",
@@ -282,6 +309,11 @@
           "type": "string",
           "format": "date-time",
           "description": "Timestamp de criação gerado pelo servidor"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp da última atualização de fotos gerado pelo servidor"
         }
       },
       "required": [
@@ -302,12 +334,81 @@
         "ownerId",
         "createdAt"
       ]
+    },
+    "ItemPhoto": {
+      "title": "Foto de Evidência - Depósito 14",
+      "description": "Evidência fotográfica compactada associada a um item avariado ou a uma saída de item.",
+      "type": "object",
+      "properties": {
+        "dataUrl": {
+          "type": "string",
+          "description": "Imagem JPEG/PNG/WebP compactada em Data URL base64",
+          "minLength": 30,
+          "maxLength": 280000,
+          "pattern": "^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$"
+        },
+        "nomeArquivo": {
+          "type": "string",
+          "description": "Nome original do arquivo de foto",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "tamanhoBytes": {
+          "type": "integer",
+          "description": "Tamanho da imagem compactada em caracteres/bytes"
+        },
+        "largura": {
+          "type": "integer",
+          "description": "Largura da imagem em pixels"
+        },
+        "altura": {
+          "type": "integer",
+          "description": "Altura da imagem em pixels"
+        },
+        "legenda": {
+          "type": "string",
+          "description": "Descrição curta opcional exibida na foto",
+          "maxLength": 160
+        },
+        "autorNome": {
+          "type": "string",
+          "description": "Nome ou e-mail do colaborador que anexou a foto",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID do usuário que anexou a foto",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de envio gerado pelo servidor"
+        }
+      },
+      "required": [
+        "dataUrl",
+        "nomeArquivo",
+        "tamanhoBytes",
+        "largura",
+        "altura",
+        "autorNome",
+        "ownerId",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
     "/expiredItems/{itemId}": {
       "schema": { "$ref": "#/entities/ExpiredItem" },
       "description": "Coleção principal de itens vencidos registrados no Depósito 14."
+    },
+    "/expiredItems/{itemId}/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/ItemPhoto" },
+      "description": "Subcoleção de fotos anexadas aos itens da planilha Avariados."
     },
     "/importBatches/{batchId}": {
       "schema": { "$ref": "#/entities/ImportBatch" },
@@ -316,6 +417,10 @@
     "/itemExits/{exitId}": {
       "schema": { "$ref": "#/entities/ItemExit" },
       "description": "Histórico de saídas e baixas de saldo de itens vencidos no Depósito 14."
+    },
+    "/itemExits/{exitId}/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/ItemPhoto" },
+      "description": "Subcoleção de fotos anexadas às saídas de itens no Depósito 14."
     }
   }
 }

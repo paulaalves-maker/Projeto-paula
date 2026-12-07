@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ExitPhotosModal } from './components/ExitPhotosModal';
 import { ExitsHistoryView } from './components/ExitsHistoryView';
 import { ImportHistoryView } from './components/ImportHistoryView';
 import { InventoryPresetFilter, InventoryTable } from './components/InventoryTable';
@@ -51,16 +52,23 @@ import {
   ImportBatch,
   ItemExit,
   ItemExitInput,
+  ItemPhotoInput,
   StatusTratativa,
+  TIPO_PLANILHA_LABELS,
+  TIPO_PLANILHA_ORDER,
+  TipoPlanilha,
   formatNumberPtBr,
   isUserAdmin,
   normalizeStatusRecolhimento,
+  normalizeTipoPlanilha,
 } from './types/inventory';
 
 function WarehouseWorkspace() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
+  const [activePlanilha, setActivePlanilha] = useState<TipoPlanilha>('vencidos');
+  const [exitsScope, setExitsScope] = useState<'atual' | 'todas'>('atual');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('lista');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [previewTeamMode, setPreviewTeamMode] = useState(false);
@@ -76,6 +84,7 @@ function WarehouseWorkspace() {
   const [showLocationsBar, setShowLocationsBar] = useState(false);
   const [presetFilter, setPresetFilter] = useState<InventoryPresetFilter | null>(null);
   const [inspectingItemId, setInspectingItemId] = useState<string | null>(null);
+  const [inspectingExitId, setInspectingExitId] = useState<string | null>(null);
   const [editingItem, setEditingItem] = useState<ExpiredItem | null>(null);
   const [exitModalOpen, setExitModalOpen] = useState(false);
   const [exitTargetItem, setExitTargetItem] = useState<ExpiredItem | null>(null);
@@ -178,13 +187,61 @@ function WarehouseWorkspace() {
     throw firestoreError;
   }
 
+  const activeItems = useMemo(
+    () => items.filter((item) => normalizeTipoPlanilha(item.tipoPlanilha) === activePlanilha),
+    [items, activePlanilha],
+  );
+
+  const activeExits = useMemo(
+    () => exits.filter((ex) => normalizeTipoPlanilha(ex.tipoPlanilha) === activePlanilha),
+    [exits, activePlanilha],
+  );
+
+  const activeBatches = useMemo(
+    () => batches.filter((b) => normalizeTipoPlanilha(b.tipoPlanilha) === activePlanilha),
+    [batches, activePlanilha],
+  );
+
+  const scopedExits = useMemo(
+    () => (exitsScope === 'todas' ? exits : activeExits),
+    [exitsScope, exits, activeExits],
+  );
+
+  const planilhaSummary = useMemo(() => {
+    const map = new Map<
+      TipoPlanilha,
+      { itemCount: number; saldoTotal: number; pendingExitsCount: number }
+    >();
+    for (const key of TIPO_PLANILHA_ORDER) {
+      map.set(key, { itemCount: 0, saldoTotal: 0, pendingExitsCount: 0 });
+    }
+    for (const item of items) {
+      const key = normalizeTipoPlanilha(item.tipoPlanilha);
+      const entry = map.get(key)!;
+      entry.itemCount += 1;
+      entry.saldoTotal += item.saldoAtual;
+    }
+    for (const ex of exits) {
+      if (normalizeStatusRecolhimento(ex.statusRecolhimento) === 'aguardando_recolhimento') {
+        const key = normalizeTipoPlanilha(ex.tipoPlanilha);
+        const entry = map.get(key)!;
+        entry.pendingExitsCount += 1;
+      }
+    }
+    return TIPO_PLANILHA_ORDER.map((key) => ({
+      key,
+      label: TIPO_PLANILHA_LABELS[key],
+      ...map.get(key)!,
+    }));
+  }, [items, exits]);
+
   const metrics = useMemo(() => {
     let saldoTotal = 0;
     let ocorrencias = 0;
     let hasAvailableForExit = false;
     const locationsMap = new Map<string, { count: number; saldo: number }>();
 
-    for (const item of items) {
+    for (const item of activeItems) {
       saldoTotal += item.saldoAtual;
       if (item.saldoAtual > 0) hasAvailableForExit = true;
       if (
@@ -203,8 +260,8 @@ function WarehouseWorkspace() {
       });
     }
 
-    const totalSaidasQtd = exits.reduce((acc, ex) => acc + ex.quantidadeSaida, 0);
-    const pendingCollectionCount = exits.filter(
+    const totalSaidasQtd = activeExits.reduce((acc, ex) => acc + ex.quantidadeSaida, 0);
+    const pendingCollectionCount = activeExits.filter(
       (ex) => normalizeStatusRecolhimento(ex.statusRecolhimento) === 'aguardando_recolhimento',
     ).length;
 
@@ -215,7 +272,7 @@ function WarehouseWorkspace() {
     const topLocations = allLocations.slice(0, 8);
 
     return {
-      totalRegistros: items.length,
+      totalRegistros: activeItems.length,
       saldoTotal,
       ocorrencias,
       totalEnderecos: locationsMap.size,
@@ -228,11 +285,16 @@ function WarehouseWorkspace() {
         a.localeCompare(b, 'pt-BR'),
       ),
     };
-  }, [items, exits]);
+  }, [activeItems, activeExits]);
 
   const inspectingItem = useMemo(
     () => (inspectingItemId ? items.find((i) => i.id === inspectingItemId) || null : null),
     [items, inspectingItemId],
+  );
+
+  const inspectingExit = useMemo(
+    () => (inspectingExitId ? exits.find((e) => e.id === inspectingExitId) || null : null),
+    [exits, inspectingExitId],
   );
 
   const realIsAdmin = isUserAdmin(user?.email, user?.emailVerified);
@@ -257,7 +319,7 @@ function WarehouseWorkspace() {
   }
 
   const tabTitles: Record<WorkspaceTab, string> = {
-    lista: 'Itens Vencidos',
+    lista: 'Itens da Planilha',
     kanban: 'Kanban Operacional',
     saidas: 'Saídas Registradas',
     manual: 'Cadastro Manual',
@@ -265,10 +327,28 @@ function WarehouseWorkspace() {
     historico: 'Histórico de Importações',
   };
 
-  async function handleManualCreate(data: ExpiredItemInput) {
+  function handleSelectPlanilha(nextPlanilha: TipoPlanilha) {
+    if (nextPlanilha === activePlanilha) return;
+    setActivePlanilha(nextPlanilha);
+    setLocationFilter('');
+    setPresetFilter(null);
+    setInspectingItemId(null);
+    setShowLocationsBar(false);
+  }
+
+  async function handleManualCreate(
+    data: ExpiredItemInput,
+    stagedPhotos?: ItemPhotoInput[],
+  ) {
     if (!user) return;
-    await createManualExpiredItem(user.uid, data);
-    showToast('Item cadastrado no Depósito 14.');
+    await createManualExpiredItem(
+      user.uid,
+      data,
+      activePlanilha,
+      stagedPhotos || [],
+      collectorDisplayName || 'Operador',
+    );
+    showToast(`Item cadastrado em ${TIPO_PLANILHA_LABELS[activePlanilha]}.`);
   }
 
   async function handleEditSave(data: ExpiredItemInput) {
@@ -280,8 +360,10 @@ function WarehouseWorkspace() {
 
   async function handleSpreadsheetImport(fileName: string, rows: ExpiredItemInput[]) {
     if (!user) return 0;
-    const res = await importSpreadsheetItemsBatch(user.uid, fileName, rows);
-    showToast(`${res.importedCount} ${res.importedCount === 1 ? 'item importado' : 'itens importados'}.`);
+    const res = await importSpreadsheetItemsBatch(user.uid, fileName, rows, activePlanilha);
+    showToast(
+      `${res.importedCount} ${res.importedCount === 1 ? 'item importado' : 'itens importados'} em ${TIPO_PLANILHA_LABELS[activePlanilha]}.`,
+    );
     return res.importedCount;
   }
 
@@ -290,9 +372,17 @@ function WarehouseWorkspace() {
     setExitModalOpen(true);
   }
 
-  async function handleConfirmExit(input: ItemExitInput) {
+  async function handleConfirmExit(
+    input: ItemExitInput,
+    stagedPhotos?: ItemPhotoInput[],
+  ) {
     if (!user) return;
-    await registerItemExit(user.uid, input);
+    await registerItemExit(
+      user.uid,
+      input,
+      stagedPhotos || [],
+      collectorDisplayName || 'Operador',
+    );
     showToast('Solicitação de saída registrada; aguardando recolhimento.');
   }
 
@@ -308,10 +398,12 @@ function WarehouseWorkspace() {
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        totalItens={items.length}
-        totalExits={exits.length}
+        activePlanilha={activePlanilha}
+        onSelectPlanilha={handleSelectPlanilha}
+        totalItens={activeItems.length}
+        totalExits={activeExits.length}
         pendingCollectionCount={metrics.pendingCollectionCount}
-        totalBatches={batches.length}
+        totalBatches={activeBatches.length}
         topLocations={metrics.topLocations}
         activeLocationFilter={locationFilter}
         onSelectLocationFilter={setLocationFilter}
@@ -337,8 +429,14 @@ function WarehouseWorkspace() {
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-500 whitespace-nowrap hidden sm:inline">
+              <span className="text-slate-500 whitespace-nowrap hidden md:inline">
                 Depósito 14
+              </span>
+              <span className="text-slate-300 hidden md:inline" aria-hidden="true">
+                /
+              </span>
+              <span className="text-slate-700 font-medium whitespace-nowrap hidden sm:inline">
+                {TIPO_PLANILHA_LABELS[activePlanilha]}
               </span>
               <span className="text-slate-300 hidden sm:inline" aria-hidden="true">
                 /
@@ -386,8 +484,73 @@ function WarehouseWorkspace() {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 max-w-[1360px] w-full mx-auto space-y-6">
+          <section aria-label="Planilhas do Depósito 14" className="space-y-2">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <span className="text-xs font-medium text-slate-500">
+                Selecione a planilha para consultar, importar ou registrar saídas
+              </span>
+              {effectiveIsAdmin && activeTab !== 'planilha' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('planilha')}
+                  className="text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Importar em {TIPO_PLANILHA_LABELS[activePlanilha]}
+                </button>
+              )}
+            </div>
+            <div className="bg-slate-200 border border-slate-200 rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px">
+              {planilhaSummary.map((plan) => {
+                const isSelected = plan.key === activePlanilha;
+                return (
+                  <button
+                    key={plan.key}
+                    type="button"
+                    onClick={() => handleSelectPlanilha(plan.key)}
+                    aria-pressed={isSelected}
+                    className={`px-4 py-3 text-left transition-colors cursor-pointer flex flex-col justify-between gap-1.5 ${
+                      isSelected
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-white text-slate-800 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold truncate">{plan.label}</span>
+                      {plan.pendingExitsCount > 0 ? (
+                        <span
+                          className={`text-[11px] font-medium font-mono tabular-nums whitespace-nowrap shrink-0 ${
+                            isSelected ? 'text-amber-300' : 'text-amber-700'
+                          }`}
+                        >
+                          {plan.pendingExitsCount} a recolher
+                        </span>
+                      ) : (
+                        isSelected && (
+                          <span className="text-[11px] font-medium text-slate-300 whitespace-nowrap shrink-0">
+                            Ativa
+                          </span>
+                        )
+                      )}
+                    </div>
+                    <div
+                      className={`flex items-center gap-2 text-[11px] font-mono tabular-nums ${
+                        isSelected ? 'text-slate-300' : 'text-slate-500'
+                      }`}
+                    >
+                      <span>
+                        {plan.itemCount} {plan.itemCount === 1 ? 'item' : 'itens'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>Saldo {formatNumberPtBr(plan.saldoTotal)}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
           <section
-            aria-label="Resumo do Depósito 14"
+            aria-label={`Resumo da planilha ${TIPO_PLANILHA_LABELS[activePlanilha]}`}
             className="bg-white border border-slate-200 rounded-xl overflow-hidden"
           >
             <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
@@ -526,7 +689,9 @@ function WarehouseWorkspace() {
 
           {activeTab === 'lista' && (
             <InventoryTable
-              items={items}
+              activePlanilha={activePlanilha}
+              items={activeItems}
+              allItems={items}
               loading={loadingData}
               locationFilter={locationFilter}
               canEdit={effectiveIsAdmin}
@@ -567,7 +732,8 @@ function WarehouseWorkspace() {
 
           {activeTab === 'kanban' && effectiveIsAdmin && (
             <KanbanBoardView
-              items={items}
+              activePlanilha={activePlanilha}
+              items={activeItems}
               loading={loadingData}
               locationFilter={locationFilter}
               onClearLocationFilter={() => setLocationFilter('')}
@@ -589,12 +755,16 @@ function WarehouseWorkspace() {
 
           {activeTab === 'saidas' && (
             <ExitsHistoryView
-              exits={exits}
+              activePlanilha={activePlanilha}
+              planilhaScope={exitsScope}
+              onChangePlanilhaScope={setExitsScope}
+              exits={scopedExits}
               loading={loadingExits}
               hasAvailableItems={metrics.hasAvailableForExit}
               canReverse={effectiveIsAdmin}
               defaultCollectorName={collectorDisplayName}
               onOpenNewExit={() => openExitModalForItem(null)}
+              onOpenExitPhotos={(ex) => setInspectingExitId(ex.id)}
               onConfirmCollection={async (exitId, recolhidoPor, observacaoRecolhimento) => {
                 await confirmExitCollection(exitId, user.uid, recolhidoPor, observacaoRecolhimento);
                 showToast('Recolhimento confirmado pela separação.');
@@ -620,19 +790,26 @@ function WarehouseWorkspace() {
 
           {activeTab === 'manual' && (
             <ManualEntryForm
+              activePlanilha={activePlanilha}
               knownLocations={metrics.knownLocations}
               canManageStatus={effectiveIsAdmin}
+              currentUid={user.uid}
+              currentUserLabel={collectorDisplayName}
+              isAdmin={effectiveIsAdmin}
+              onNotify={showToast}
               onSubmit={handleManualCreate}
             />
           )}
 
           {activeTab === 'planilha' && effectiveIsAdmin && (
             <SpreadsheetImporter
-              existingBatchesCount={batches.length}
+              activePlanilha={activePlanilha}
+              onSelectPlanilha={handleSelectPlanilha}
+              existingBatchesCount={activeBatches.length}
               onImportItems={handleSpreadsheetImport}
               onReplaceAllImports={async () => {
-                const res = await deleteAllSpreadsheetImports();
-                showToast('Importações anteriores removidas.');
+                const res = await deleteAllSpreadsheetImports(activePlanilha);
+                showToast(`Importações anteriores de ${TIPO_PLANILHA_LABELS[activePlanilha]} removidas.`);
                 return res;
               }}
               onCompleteNavigate={() => setActiveTab('lista')}
@@ -642,9 +819,10 @@ function WarehouseWorkspace() {
 
           {activeTab === 'historico' && effectiveIsAdmin && (
             <ImportHistoryView
-              batches={batches}
-              items={items}
-              exits={exits}
+              activePlanilha={activePlanilha}
+              batches={activeBatches}
+              items={activeItems}
+              exits={activeExits}
               onGoImport={() => setActiveTab('planilha')}
               onDeleteBatch={async (batchId) => {
                 const res = await deleteImportBatch(batchId);
@@ -652,8 +830,8 @@ function WarehouseWorkspace() {
                 return res;
               }}
               onDeleteAllImports={async () => {
-                const res = await deleteAllSpreadsheetImports();
-                showToast('Todas as importações foram excluídas.');
+                const res = await deleteAllSpreadsheetImports(activePlanilha);
+                showToast(`Todas as importações de ${TIPO_PLANILHA_LABELS[activePlanilha]} foram excluídas.`);
                 return res;
               }}
             />
@@ -665,10 +843,13 @@ function WarehouseWorkspace() {
         item={inspectingItem}
         exits={exits}
         canEdit={effectiveIsAdmin}
+        isAdmin={effectiveIsAdmin}
+        currentUid={user.uid}
         defaultCollectorName={collectorDisplayName}
         onClose={() => setInspectingItemId(null)}
         onRegisterExit={(item) => openExitModalForItem(item)}
         onEditItem={(item) => setEditingItem(item)}
+        onOpenExitPhotos={(ex) => setInspectingExitId(ex.id)}
         onConfirmExitCollection={async (exitId, recolhidoPor) => {
           await confirmExitCollection(exitId, user.uid, recolhidoPor);
           showToast('Recolhimento confirmado pela separação.');
@@ -681,6 +862,7 @@ function WarehouseWorkspace() {
           await updateItemKanbanStage(id, stage);
           showToast('Etapa Kanban atualizada.');
         }}
+        onNotify={showToast}
       />
 
       {editingItem && effectiveIsAdmin && (
@@ -688,7 +870,7 @@ function WarehouseWorkspace() {
           className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
-          aria-label="Editar item vencido"
+          aria-label="Editar item"
         >
           <div className="relative w-full max-w-3xl my-8">
             <button
@@ -700,8 +882,13 @@ function WarehouseWorkspace() {
               <X className="w-4 h-4" />
             </button>
             <ManualEntryForm
+              activePlanilha={activePlanilha}
               editingItem={editingItem}
               knownLocations={metrics.knownLocations}
+              currentUid={user.uid}
+              currentUserLabel={collectorDisplayName}
+              isAdmin={effectiveIsAdmin}
+              onNotify={showToast}
               onSubmit={handleEditSave}
               onCancel={() => setEditingItem(null)}
             />
@@ -711,7 +898,8 @@ function WarehouseWorkspace() {
 
       {exitModalOpen && (
         <RegisterExitModal
-          items={items}
+          activePlanilha={activePlanilha}
+          items={activeItems}
           initialItem={exitTargetItem}
           defaultResponsavel={user.displayName || user.email || ''}
           onConfirm={handleConfirmExit}
@@ -721,6 +909,15 @@ function WarehouseWorkspace() {
           }}
         />
       )}
+
+      <ExitPhotosModal
+        exit={inspectingExit}
+        currentUid={user.uid}
+        authorName={collectorDisplayName || 'Operador'}
+        isAdmin={effectiveIsAdmin}
+        onClose={() => setInspectingExitId(null)}
+        onNotify={showToast}
+      />
 
       {toastMessage && (
         <div

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Calendar,
+  Camera,
   Check,
   CheckCircle2,
   Clock,
@@ -17,19 +18,26 @@ import {
   MOTIVO_SAIDA_LABELS,
   MotivoSaida,
   StatusRecolhimento,
+  TIPO_PLANILHA_LABELS,
+  TipoPlanilha,
   formatIsoToBrDate,
   formatNumberPtBr,
   normalizeStatusRecolhimento,
+  normalizeTipoPlanilha,
 } from '../types/inventory';
 import { exportExitsToExcel } from '../utils/spreadsheet';
 
 interface ExitsHistoryViewProps {
+  activePlanilha: TipoPlanilha;
+  planilhaScope: 'atual' | 'todas';
+  onChangePlanilhaScope: (scope: 'atual' | 'todas') => void;
   exits: ItemExit[];
   loading: boolean;
   hasAvailableItems: boolean;
   canReverse?: boolean;
   defaultCollectorName: string;
   onOpenNewExit: () => void;
+  onOpenExitPhotos: (exit: ItemExit) => void;
   onConfirmCollection: (
     exitId: string,
     recolhidoPor: string,
@@ -73,18 +81,23 @@ function getDatePresets() {
 }
 
 export function ExitsHistoryView({
+  activePlanilha,
+  planilhaScope,
+  onChangePlanilhaScope,
   exits,
   loading,
   hasAvailableItems,
   canReverse = false,
   defaultCollectorName,
   onOpenNewExit,
+  onOpenExitPhotos,
   onConfirmCollection,
   onReopenCollection,
   onReverseExit,
   onDeleteExit,
   onBulkDeleteExits,
 }: ExitsHistoryViewProps) {
+  const planilhaLabel = TIPO_PLANILHA_LABELS[activePlanilha];
   const [searchTerm, setSearchTerm] = useState('');
   const [motivoFilter, setMotivoFilter] = useState<'todos' | MotivoSaida>('todos');
   const [collectionFilter, setCollectionFilter] = useState<'todos' | StatusRecolhimento>('todos');
@@ -257,7 +270,7 @@ export function ExitsHistoryView({
     }
   }
 
-  const colSpanCount = canReverse ? 9 : 7;
+  const colSpanCount = canReverse ? 10 : 8;
 
   if (loading) {
     return (
@@ -347,7 +360,9 @@ export function ExitsHistoryView({
 
             <button
               type="button"
-              onClick={() => exportExitsToExcel(filteredExits)}
+              onClick={() =>
+                exportExitsToExcel(filteredExits, planilhaScope === 'atual' ? activePlanilha : undefined)
+              }
               disabled={filteredExits.length === 0}
               title="Exportar saídas atualmente filtradas para Excel"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -369,11 +384,41 @@ export function ExitsHistoryView({
         </div>
 
         <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1.5 font-medium text-slate-600 mr-1">
-              <Calendar className="w-3.5 h-3.5 text-slate-400" />
-              <span>Data da saída:</span>
-            </span>
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <div
+              role="group"
+              aria-label="Escopo das saídas"
+              className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg"
+            >
+              <button
+                type="button"
+                onClick={() => onChangePlanilhaScope('atual')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  planilhaScope === 'atual'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Planilha: {planilhaLabel}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangePlanilhaScope('todas')}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  planilhaScope === 'todas'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Todas as planilhas
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 font-medium text-slate-600 mr-1">
+                <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                <span>Data:</span>
+              </span>
 
             <label className="inline-flex items-center gap-1.5 text-slate-600">
               <span>De</span>
@@ -457,6 +502,7 @@ export function ExitsHistoryView({
               >
                 Este mês
               </button>
+              </div>
             </div>
           </div>
 
@@ -523,11 +569,13 @@ export function ExitsHistoryView({
         <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-4">
           <div className="max-w-md mx-auto space-y-1.5">
             <h3 className="font-display text-base font-semibold text-slate-900">
-              Nenhuma saída registrada no Depósito 14
+              {planilhaScope === 'atual'
+                ? `Nenhuma saída registrada em ${planilhaLabel}`
+                : 'Nenhuma saída registrada no Depósito 14'}
             </h3>
             <p className="text-sm text-slate-500">
-              Registre solicitações de saída por descarte, devolução ao fornecedor, doação ou
-              transferência e confirme o recolhimento físico com a equipe de separação.
+              Registre solicitações de saída por descarte, devolução, expedição ou transferência e
+              confirme o recolhimento físico com a equipe de separação.
             </p>
           </div>
           <button
@@ -618,6 +666,7 @@ export function ExitsHistoryView({
                     <th className="py-2.5 px-3 min-w-[125px] text-right">Saldo (Ant. → Pós)</th>
                     <th className="py-2.5 px-3 min-w-[165px]">Motivo / Solicitante</th>
                     <th className="py-2.5 px-3 min-w-[225px]">Confirmação Separação</th>
+                    <th className="py-2.5 px-3 min-w-[96px] text-center">Fotos</th>
                     {canReverse && <th className="py-2.5 px-3 w-36 text-right">Ações</th>}
                   </tr>
                 </thead>
@@ -650,7 +699,15 @@ export function ExitsHistoryView({
                             <div className="font-medium text-slate-900 leading-snug">
                               {ex.descricao || 'Sem descrição'}
                             </div>
-                            <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
+                            <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5 mt-0.5">
+                              {planilhaScope === 'todas' && (
+                                <>
+                                  <span className="font-medium text-blue-700">
+                                    {TIPO_PLANILHA_LABELS[normalizeTipoPlanilha(ex.tipoPlanilha)]}
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                </>
+                              )}
                               <span className="font-mono">{ex.unidade || '—'}</span>
                               <span aria-hidden="true">·</span>
                               <span className="font-mono">Lote {ex.lote || '—'}</span>
@@ -743,6 +800,29 @@ export function ExitsHistoryView({
                                 </div>
                               </div>
                             )}
+                          </td>
+                          <td className="py-2.5 px-3 text-center">
+                            <button
+                              type="button"
+                              onClick={() => onOpenExitPhotos(ex)}
+                              title={
+                                (ex.fotosCount ?? 0) > 0
+                                  ? 'Visualizar ou adicionar fotos desta saída'
+                                  : 'Anexar fotos desta saída'
+                              }
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                                (ex.fotosCount ?? 0) > 0
+                                  ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
+                              }`}
+                            >
+                              <Camera className="w-3 h-3 shrink-0" />
+                              <span className="tabular-nums">
+                                {(ex.fotosCount ?? 0) > 0
+                                  ? `${ex.fotosCount} ${ex.fotosCount === 1 ? 'foto' : 'fotos'}`
+                                  : '+ Foto'}
+                              </span>
+                            </button>
                           </td>
                           {canReverse && (
                             <td className="py-2.5 px-3 text-right">

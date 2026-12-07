@@ -27,11 +27,16 @@ import {
   ImportBatch,
   ItemExit,
   ItemExitInput,
+  ItemPhoto,
+  ItemPhotoInput,
   MotivoSaida,
+  PHOTO_LIMITS,
   StatusTratativa,
+  TipoPlanilha,
   VALID_DATE_REGEX,
   normalizeObservacaoStatus,
   normalizeStatusRecolhimento,
+  normalizeTipoPlanilha,
   sanitizeItemInput,
 } from '../types/inventory';
 
@@ -71,12 +76,14 @@ export function subscribeExpiredItems(
           saldoAtual: Number(d.saldoAtual ?? 0),
           ruaPalete: String(d.ruaPalete ?? ''),
           deposito: DEPOSITO_PADRAO,
+          tipoPlanilha: normalizeTipoPlanilha(d.tipoPlanilha),
           statusTratativa: normalizeObservacaoStatus(d.statusTratativa),
           etapaKanban: ETAPA_KANBAN_ORDER.includes(d.etapaKanban as EtapaKanban)
             ? (d.etapaKanban as EtapaKanban)
             : 'lote_ajustado',
           origemCadastro: d.origemCadastro === 'planilha' ? 'planilha' : 'manual',
           observacoes: typeof d.observacoes === 'string' ? d.observacoes : '',
+          fotosCount: typeof d.fotosCount === 'number' ? d.fotosCount : 0,
           importBatchId: typeof d.importBatchId === 'string' ? d.importBatchId : undefined,
           ownerId: String(d.ownerId ?? ''),
           createdAt: d.createdAt ?? null,
@@ -122,6 +129,7 @@ export function subscribeImportBatches(
           nomeArquivo: String(d.nomeArquivo ?? ''),
           totalLinhas: Number(d.totalLinhas ?? 0),
           deposito: DEPOSITO_PADRAO,
+          tipoPlanilha: normalizeTipoPlanilha(d.tipoPlanilha),
           ownerId: String(d.ownerId ?? ''),
           createdAt: d.createdAt ?? null,
         };
@@ -177,8 +185,11 @@ export function subscribeItemExits(
           observacaoRecolhimento:
             typeof d.observacaoRecolhimento === 'string' ? d.observacaoRecolhimento : '',
           deposito: DEPOSITO_PADRAO,
+          tipoPlanilha: normalizeTipoPlanilha(d.tipoPlanilha),
+          fotosCount: typeof d.fotosCount === 'number' ? d.fotosCount : 0,
           ownerId: String(d.ownerId ?? ''),
           createdAt: d.createdAt ?? null,
+          updatedAt: d.updatedAt ?? null,
         };
       });
       exits.sort((a, b) => {
@@ -195,10 +206,21 @@ export function subscribeItemExits(
   );
 }
 
-export async function createManualExpiredItem(uid: string, rawInput: ExpiredItemInput): Promise<string> {
+export async function createManualExpiredItem(
+  uid: string,
+  rawInput: ExpiredItemInput,
+  tipoPlanilha: TipoPlanilha = 'vencidos',
+  photos: ItemPhotoInput[] = [],
+  autorNome = 'Operador',
+): Promise<string> {
   const data = sanitizeItemInput(rawInput);
+  const targetPlanilha = normalizeTipoPlanilha(data.tipoPlanilha || tipoPlanilha);
   const itemId = generateSafeId('item');
   const docRef = doc(db, 'expiredItems', itemId);
+  const nowServer = serverTimestamp();
+
+  const validPhotos =
+    targetPlanilha === 'avariados' ? photos.slice(0, PHOTO_LIMITS.maxPerItem) : [];
 
   const payload: Record<string, unknown> = {
     descricao: data.descricao,
@@ -208,23 +230,165 @@ export async function createManualExpiredItem(uid: string, rawInput: ExpiredItem
     saldoAtual: data.saldoAtual,
     ruaPalete: data.ruaPalete,
     deposito: DEPOSITO_PADRAO,
+    tipoPlanilha: targetPlanilha,
     statusTratativa: data.statusTratativa,
     etapaKanban: data.etapaKanban || 'lote_ajustado',
     origemCadastro: 'manual',
     ownerId: uid,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+    createdAt: nowServer,
+    updatedAt: nowServer,
   };
 
   if (data.observacoes) {
     payload.observacoes = data.observacoes;
   }
+  if (validPhotos.length > 0) {
+    payload.fotosCount = validPhotos.length;
+  }
 
   try {
-    await setDoc(docRef, payload);
+    if (validPhotos.length === 0) {
+      await setDoc(docRef, payload);
+      return itemId;
+    }
+
+    const batch = writeBatch(db);
+    batch.set(docRef, payload);
+
+    const cleanAuthor = (autorNome.trim() || 'Operador').slice(0, PHOTO_LIMITS.maxAuthor);
+    for (const p of validPhotos) {
+      const photoId = generateSafeId('foto');
+      const photoRef = doc(db, 'expiredItems', itemId, 'photos', photoId);
+      const photoPayload: Record<string, unknown> = {
+        dataUrl: p.dataUrl,
+        nomeArquivo: (p.nomeArquivo.trim() || 'avaria.jpg').slice(0, PHOTO_LIMITS.maxFilename),
+        tamanhoBytes: Math.round(p.dataUrl.length),
+        largura: Math.max(1, Math.min(4096, Math.round(p.largura))),
+        altura: Math.max(1, Math.min(4096, Math.round(p.altura))),
+        autorNome: cleanAuthor,
+        ownerId: uid,
+        createdAt: nowServer,
+      };
+      const cleanCaption = p.legenda?.trim().slice(0, PHOTO_LIMITS.maxCaption);
+      if (cleanCaption) {
+        photoPayload.legenda = cleanCaption;
+      }
+      batch.set(photoRef, photoPayload);
+    }
+
+    await batch.commit();
     return itemId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `expiredItems/${itemId}`);
+  }
+}
+
+export function subscribeItemPhotos(
+  itemId: string,
+  onData: (photos: ItemPhoto[]) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const photosCol = collection(db, 'expiredItems', itemId, 'photos');
+  const q = query(photosCol);
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const photos: ItemPhoto[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          dataUrl: String(d.dataUrl ?? ''),
+          nomeArquivo: String(d.nomeArquivo ?? 'avaria.jpg'),
+          tamanhoBytes: Number(d.tamanhoBytes ?? 0),
+          largura: Number(d.largura ?? 0),
+          altura: Number(d.altura ?? 0),
+          legenda: typeof d.legenda === 'string' ? d.legenda : '',
+          autorNome: String(d.autorNome ?? 'Operador'),
+          ownerId: String(d.ownerId ?? ''),
+          createdAt: d.createdAt ?? null,
+        };
+      });
+      photos.sort((a, b) => {
+        const ta = a.createdAt ? a.createdAt.toMillis() : Date.now();
+        const tb = b.createdAt ? b.createdAt.toMillis() : Date.now();
+        return ta - tb;
+      });
+      onData(photos);
+    },
+    (error) => {
+      if (onError) onError(error);
+      handleFirestoreError(error, OperationType.LIST, `expiredItems/${itemId}/photos`);
+    },
+  );
+}
+
+export async function addItemPhotos(
+  itemId: string,
+  uid: string,
+  autorNome: string,
+  currentFotosCount: number,
+  photos: ItemPhotoInput[],
+): Promise<void> {
+  if (photos.length === 0) return;
+  const availableSlots = Math.max(0, PHOTO_LIMITS.maxPerItem - Math.max(0, currentFotosCount));
+  if (availableSlots <= 0) {
+    throw new Error(`Limite de ${PHOTO_LIMITS.maxPerItem} fotos por item atingido.`);
+  }
+
+  const toUpload = photos.slice(0, availableSlots);
+  const nextCount = Math.min(20, Math.max(0, currentFotosCount) + toUpload.length);
+  const nowServer = serverTimestamp();
+  const cleanAuthor = (autorNome.trim() || 'Operador').slice(0, PHOTO_LIMITS.maxAuthor);
+
+  try {
+    const batch = writeBatch(db);
+    for (const p of toUpload) {
+      const photoId = generateSafeId('foto');
+      const photoRef = doc(db, 'expiredItems', itemId, 'photos', photoId);
+      const photoPayload: Record<string, unknown> = {
+        dataUrl: p.dataUrl,
+        nomeArquivo: (p.nomeArquivo.trim() || 'avaria.jpg').slice(0, PHOTO_LIMITS.maxFilename),
+        tamanhoBytes: Math.round(p.dataUrl.length),
+        largura: Math.max(1, Math.min(4096, Math.round(p.largura))),
+        altura: Math.max(1, Math.min(4096, Math.round(p.altura))),
+        autorNome: cleanAuthor,
+        ownerId: uid,
+        createdAt: nowServer,
+      };
+      const cleanCaption = p.legenda?.trim().slice(0, PHOTO_LIMITS.maxCaption);
+      if (cleanCaption) {
+        photoPayload.legenda = cleanCaption;
+      }
+      batch.set(photoRef, photoPayload);
+    }
+
+    batch.update(doc(db, 'expiredItems', itemId), {
+      fotosCount: nextCount,
+      updatedAt: nowServer,
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `expiredItems/${itemId}/photos`);
+  }
+}
+
+export async function deleteItemPhoto(
+  itemId: string,
+  photoId: string,
+  remainingCount: number,
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'expiredItems', itemId, 'photos', photoId));
+    batch.update(doc(db, 'expiredItems', itemId), {
+      fotosCount: Math.max(0, Math.min(20, Math.round(remainingCount))),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `expiredItems/${itemId}/photos/${photoId}`);
   }
 }
 
@@ -312,17 +476,44 @@ export async function bulkUpdateStatus(itemIds: string[], statusTratativa: Statu
   }
 }
 
+async function collectItemPhotoRefs(itemIds: string[]): Promise<ReturnType<typeof doc>[]> {
+  if (itemIds.length === 0) return [];
+  const snaps = await Promise.all(
+    itemIds.map((id) => getDocs(collection(db, 'expiredItems', id, 'photos'))),
+  );
+  return snaps.flatMap((snap) => snap.docs.map((d) => d.ref));
+}
+
+async function collectExitPhotoRefs(exitIds: string[]): Promise<ReturnType<typeof doc>[]> {
+  if (exitIds.length === 0) return [];
+  const snaps = await Promise.all(
+    exitIds.map((id) => getDocs(collection(db, 'itemExits', id, 'photos'))),
+  );
+  return snaps.flatMap((snap) => snap.docs.map((d) => d.ref));
+}
+
 export async function deleteExpiredItem(itemId: string): Promise<void> {
   const exitsQuery = query(
     collection(db, 'itemExits'),
     where('deposito', '==', DEPOSITO_PADRAO),
   );
   try {
-    const exitsSnap = await getDocs(exitsQuery);
-    const refsToDelete = exitsSnap.docs
-      .filter((d) => d.data().itemId === itemId)
-      .map((d) => d.ref);
-    refsToDelete.push(doc(db, 'expiredItems', itemId));
+    const [exitsSnap, photoRefs] = await Promise.all([
+      getDocs(exitsQuery),
+      collectItemPhotoRefs([itemId]),
+    ]);
+    const matchingExits = exitsSnap.docs.filter((d) => d.data().itemId === itemId);
+    const exitPhotoRefs = await collectExitPhotoRefs(
+      matchingExits
+        .filter((d) => Number(d.data().fotosCount ?? 0) > 0)
+        .map((d) => d.id),
+    );
+    const refsToDelete = [
+      ...photoRefs,
+      ...exitPhotoRefs,
+      ...matchingExits.map((d) => d.ref),
+      doc(db, 'expiredItems', itemId),
+    ];
 
     const CHUNK_SIZE = 400;
     for (let i = 0; i < refsToDelete.length; i += CHUNK_SIZE) {
@@ -346,12 +537,21 @@ export async function bulkDeleteExpiredItems(itemIds: string[]): Promise<void> {
   );
   const CHUNK_SIZE = 400;
   try {
-    const exitsSnap = await getDocs(exitsQuery);
-    const exitRefs = exitsSnap.docs
-      .filter((d) => targetIds.has(String(d.data().itemId ?? '')))
-      .map((d) => d.ref);
+    const [exitsSnap, photoRefs] = await Promise.all([
+      getDocs(exitsQuery),
+      collectItemPhotoRefs(itemIds),
+    ]);
+    const matchingExits = exitsSnap.docs.filter((d) =>
+      targetIds.has(String(d.data().itemId ?? '')),
+    );
+    const exitPhotoRefs = await collectExitPhotoRefs(
+      matchingExits
+        .filter((d) => Number(d.data().fotosCount ?? 0) > 0)
+        .map((d) => d.id),
+    );
+    const exitRefs = matchingExits.map((d) => d.ref);
     const itemRefs = itemIds.map((id) => doc(db, 'expiredItems', id));
-    const allRefs = [...exitRefs, ...itemRefs];
+    const allRefs = [...photoRefs, ...exitPhotoRefs, ...exitRefs, ...itemRefs];
 
     for (let i = 0; i < allRefs.length; i += CHUNK_SIZE) {
       const chunk = allRefs.slice(i, i + CHUNK_SIZE);
@@ -387,12 +587,30 @@ export async function deleteImportBatch(batchId: string): Promise<{
 
     const batchItemDocs = itemsSnap.docs.filter((d) => d.data().importBatchId === batchId);
     const batchItemIds = new Set(batchItemDocs.map((d) => d.id));
+    const photoItemIds = batchItemDocs
+      .filter((d) => normalizeTipoPlanilha(d.data().tipoPlanilha) === 'avariados' || Number(d.data().fotosCount ?? 0) > 0)
+      .map((d) => d.id);
+    const matchingExits = exitsSnap.docs.filter((d) =>
+      batchItemIds.has(String(d.data().itemId ?? '')),
+    );
+    const [photoRefs, exitPhotoRefs] = await Promise.all([
+      collectItemPhotoRefs(photoItemIds),
+      collectExitPhotoRefs(
+        matchingExits
+          .filter((d) => Number(d.data().fotosCount ?? 0) > 0)
+          .map((d) => d.id),
+      ),
+    ]);
     const itemRefs = batchItemDocs.map((d) => d.ref);
-    const exitRefs = exitsSnap.docs
-      .filter((d) => batchItemIds.has(String(d.data().itemId ?? '')))
-      .map((d) => d.ref);
+    const exitRefs = matchingExits.map((d) => d.ref);
 
-    const refsToDelete = [...exitRefs, ...itemRefs, doc(db, 'importBatches', batchId)];
+    const refsToDelete = [
+      ...photoRefs,
+      ...exitPhotoRefs,
+      ...exitRefs,
+      ...itemRefs,
+      doc(db, 'importBatches', batchId),
+    ];
 
     const CHUNK_SIZE = 400;
     for (let i = 0; i < refsToDelete.length; i += CHUNK_SIZE) {
@@ -413,7 +631,9 @@ export async function deleteImportBatch(batchId: string): Promise<{
   }
 }
 
-export async function deleteAllSpreadsheetImports(): Promise<{
+export async function deleteAllSpreadsheetImports(
+  tipoPlanilha?: TipoPlanilha,
+): Promise<{
   deletedItems: number;
   deletedBatches: number;
   deletedExits: number;
@@ -435,23 +655,43 @@ export async function deleteAllSpreadsheetImports(): Promise<{
       getDocs(batchesQuery),
     ]);
 
-    const remainingManualIds = new Set<string>();
+    const deletedItemIds = new Set<string>();
+    const photoItemIds: string[] = [];
     const itemRefs: ReturnType<typeof doc>[] = [];
 
     for (const d of itemsSnap.docs) {
       const data = d.data();
+      const itemPlanilha = normalizeTipoPlanilha(data.tipoPlanilha);
+      if (tipoPlanilha && itemPlanilha !== tipoPlanilha) continue;
+
       if (data.origemCadastro === 'planilha' || Boolean(data.importBatchId)) {
         itemRefs.push(d.ref);
-      } else {
-        remainingManualIds.add(d.id);
+        deletedItemIds.add(d.id);
+        if (itemPlanilha === 'avariados' || Number(data.fotosCount ?? 0) > 0) {
+          photoItemIds.push(d.id);
+        }
       }
     }
 
-    const exitRefs = exitsSnap.docs
-      .filter((d) => !remainingManualIds.has(String(d.data().itemId ?? '')))
+    const matchingExits = exitsSnap.docs.filter((d) =>
+      deletedItemIds.has(String(d.data().itemId ?? '')),
+    );
+    const [photoRefs, exitPhotoRefs] = await Promise.all([
+      collectItemPhotoRefs(photoItemIds),
+      collectExitPhotoRefs(
+        matchingExits
+          .filter((d) => Number(d.data().fotosCount ?? 0) > 0)
+          .map((d) => d.id),
+      ),
+    ]);
+
+    const exitRefs = matchingExits.map((d) => d.ref);
+
+    const batchRefs = batchesSnap.docs
+      .filter((d) => !tipoPlanilha || normalizeTipoPlanilha(d.data().tipoPlanilha) === tipoPlanilha)
       .map((d) => d.ref);
-    const batchRefs = batchesSnap.docs.map((d) => d.ref);
-    const allRefs = [...exitRefs, ...itemRefs, ...batchRefs];
+
+    const allRefs = [...photoRefs, ...exitPhotoRefs, ...exitRefs, ...itemRefs, ...batchRefs];
 
     const CHUNK_SIZE = 400;
     for (let i = 0; i < allRefs.length; i += CHUNK_SIZE) {
@@ -477,8 +717,10 @@ export async function importSpreadsheetItemsBatch(
   uid: string,
   fileName: string,
   items: ExpiredItemInput[],
+  tipoPlanilha: TipoPlanilha = 'vencidos',
 ): Promise<{ batchId: string; importedCount: number }> {
   const safeFileName = (fileName.trim() || 'planilha.xlsx').slice(0, FIELD_LIMITS.nomeArquivoMax);
+  const targetPlanilha = normalizeTipoPlanilha(tipoPlanilha);
   const batchId = generateSafeId('batch');
   const batchDocRef = doc(db, 'importBatches', batchId);
 
@@ -493,6 +735,7 @@ export async function importSpreadsheetItemsBatch(
           nomeArquivo: safeFileName,
           totalLinhas: items.length,
           deposito: DEPOSITO_PADRAO,
+          tipoPlanilha: targetPlanilha,
           ownerId: uid,
           createdAt: serverTimestamp(),
         });
@@ -511,6 +754,7 @@ export async function importSpreadsheetItemsBatch(
           saldoAtual: clean.saldoAtual,
           ruaPalete: clean.ruaPalete,
           deposito: DEPOSITO_PADRAO,
+          tipoPlanilha: targetPlanilha,
           statusTratativa: clean.statusTratativa,
           etapaKanban: clean.etapaKanban || 'lote_ajustado',
           origemCadastro: 'planilha',
@@ -534,11 +778,127 @@ export async function importSpreadsheetItemsBatch(
   }
 }
 
-export async function registerItemExit(uid: string, input: ItemExitInput): Promise<string> {
+export function subscribeExitPhotos(
+  exitId: string,
+  onData: (photos: ItemPhoto[]) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const photosCol = collection(db, 'itemExits', exitId, 'photos');
+  const q = query(photosCol);
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const photos: ItemPhoto[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          dataUrl: String(d.dataUrl ?? ''),
+          nomeArquivo: String(d.nomeArquivo ?? 'saida.jpg'),
+          tamanhoBytes: Number(d.tamanhoBytes ?? 0),
+          largura: Number(d.largura ?? 0),
+          altura: Number(d.altura ?? 0),
+          legenda: typeof d.legenda === 'string' ? d.legenda : '',
+          autorNome: String(d.autorNome ?? 'Operador'),
+          ownerId: String(d.ownerId ?? ''),
+          createdAt: d.createdAt ?? null,
+        };
+      });
+      photos.sort((a, b) => {
+        const ta = a.createdAt ? a.createdAt.toMillis() : Date.now();
+        const tb = b.createdAt ? b.createdAt.toMillis() : Date.now();
+        return ta - tb;
+      });
+      onData(photos);
+    },
+    (error) => {
+      if (onError) onError(error);
+      handleFirestoreError(error, OperationType.LIST, `itemExits/${exitId}/photos`);
+    },
+  );
+}
+
+export async function addExitPhotos(
+  exitId: string,
+  uid: string,
+  autorNome: string,
+  currentFotosCount: number,
+  photos: ItemPhotoInput[],
+): Promise<void> {
+  if (photos.length === 0) return;
+  const availableSlots = Math.max(0, PHOTO_LIMITS.maxPerItem - Math.max(0, currentFotosCount));
+  if (availableSlots <= 0) {
+    throw new Error(`Limite de ${PHOTO_LIMITS.maxPerItem} fotos por saída atingido.`);
+  }
+
+  const toUpload = photos.slice(0, availableSlots);
+  const nextCount = Math.min(20, Math.max(0, currentFotosCount) + toUpload.length);
+  const nowServer = serverTimestamp();
+  const cleanAuthor = (autorNome.trim() || 'Operador').slice(0, PHOTO_LIMITS.maxAuthor);
+
+  try {
+    const batch = writeBatch(db);
+    for (const p of toUpload) {
+      const photoId = generateSafeId('foto');
+      const photoRef = doc(db, 'itemExits', exitId, 'photos', photoId);
+      const photoPayload: Record<string, unknown> = {
+        dataUrl: p.dataUrl,
+        nomeArquivo: (p.nomeArquivo.trim() || 'saida.jpg').slice(0, PHOTO_LIMITS.maxFilename),
+        tamanhoBytes: Math.round(p.dataUrl.length),
+        largura: Math.max(1, Math.min(4096, Math.round(p.largura))),
+        altura: Math.max(1, Math.min(4096, Math.round(p.altura))),
+        autorNome: cleanAuthor,
+        ownerId: uid,
+        createdAt: nowServer,
+      };
+      const cleanCaption = p.legenda?.trim().slice(0, PHOTO_LIMITS.maxCaption);
+      if (cleanCaption) {
+        photoPayload.legenda = cleanCaption;
+      }
+      batch.set(photoRef, photoPayload);
+    }
+
+    batch.update(doc(db, 'itemExits', exitId), {
+      fotosCount: nextCount,
+      updatedAt: nowServer,
+    });
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `itemExits/${exitId}/photos`);
+  }
+}
+
+export async function deleteExitPhoto(
+  exitId: string,
+  photoId: string,
+  remainingCount: number,
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'itemExits', exitId, 'photos', photoId));
+    batch.update(doc(db, 'itemExits', exitId), {
+      fotosCount: Math.max(0, Math.min(20, Math.round(remainingCount))),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `itemExits/${exitId}/photos/${photoId}`);
+  }
+}
+
+export async function registerItemExit(
+  uid: string,
+  input: ItemExitInput,
+  photos: ItemPhotoInput[] = [],
+  autorNome = 'Operador',
+): Promise<string> {
   const exitId = generateSafeId('exit');
   const itemRef = doc(db, 'expiredItems', input.itemId);
   const exitRef = doc(db, 'itemExits', exitId);
   const qty = roundQuantity(input.quantidadeSaida);
+  const validPhotos = photos.slice(0, PHOTO_LIMITS.maxPerItem);
+  const cleanAuthor = (autorNome.trim() || 'Operador').slice(0, PHOTO_LIMITS.maxAuthor);
 
   try {
     await runTransaction(db, async (transaction) => {
@@ -548,6 +908,7 @@ export async function registerItemExit(uid: string, input: ItemExitInput): Promi
       }
 
       const itemData = itemSnap.data();
+      const itemPlanilha = normalizeTipoPlanilha(itemData.tipoPlanilha);
       const saldoAnterior = roundQuantity(Number(itemData.saldoAtual ?? 0));
       if (qty <= 0 || qty > saldoAnterior) {
         throw new Error(
@@ -576,6 +937,7 @@ export async function registerItemExit(uid: string, input: ItemExitInput): Promi
         responsavel: input.responsavel.trim().slice(0, EXIT_FIELD_LIMITS.responsavelMax),
         statusRecolhimento: 'aguardando_recolhimento',
         deposito: DEPOSITO_PADRAO,
+        tipoPlanilha: itemPlanilha,
         ownerId: uid,
         createdAt: nowServer,
       };
@@ -590,6 +952,11 @@ export async function registerItemExit(uid: string, input: ItemExitInput): Promi
         exitPayload.observacoes = obsText;
       }
 
+      if (validPhotos.length > 0) {
+        exitPayload.fotosCount = validPhotos.length;
+        exitPayload.updatedAt = nowServer;
+      }
+
       transaction.update(itemRef, {
         saldoAtual: saldoPosterior,
         statusTratativa: input.novoStatusTratativa,
@@ -597,6 +964,26 @@ export async function registerItemExit(uid: string, input: ItemExitInput): Promi
       });
 
       transaction.set(exitRef, exitPayload);
+
+      for (const p of validPhotos) {
+        const photoId = generateSafeId('foto');
+        const photoRef = doc(db, 'itemExits', exitId, 'photos', photoId);
+        const photoPayload: Record<string, unknown> = {
+          dataUrl: p.dataUrl,
+          nomeArquivo: (p.nomeArquivo.trim() || 'saida.jpg').slice(0, PHOTO_LIMITS.maxFilename),
+          tamanhoBytes: Math.round(p.dataUrl.length),
+          largura: Math.max(1, Math.min(4096, Math.round(p.largura))),
+          altura: Math.max(1, Math.min(4096, Math.round(p.altura))),
+          autorNome: cleanAuthor,
+          ownerId: uid,
+          createdAt: nowServer,
+        };
+        const cleanCaption = p.legenda?.trim().slice(0, PHOTO_LIMITS.maxCaption);
+        if (cleanCaption) {
+          photoPayload.legenda = cleanCaption;
+        }
+        transaction.set(photoRef, photoPayload);
+      }
     });
 
     return exitId;
@@ -613,6 +1000,7 @@ export async function reverseItemExit(exit: ItemExit): Promise<void> {
   const itemRef = doc(db, 'expiredItems', exit.itemId);
 
   try {
+    const photoRefs = await collectExitPhotoRefs([exit.id]);
     await runTransaction(db, async (transaction) => {
       const itemSnap = await transaction.get(itemRef);
       if (itemSnap.exists()) {
@@ -629,6 +1017,9 @@ export async function reverseItemExit(exit: ItemExit): Promise<void> {
         });
       }
 
+      for (const photoRef of photoRefs) {
+        transaction.delete(photoRef);
+      }
       transaction.delete(exitRef);
     });
   } catch (error) {
@@ -639,7 +1030,17 @@ export async function reverseItemExit(exit: ItemExit): Promise<void> {
 export async function deleteItemExit(exitId: string): Promise<void> {
   const exitRef = doc(db, 'itemExits', exitId);
   try {
-    await deleteDoc(exitRef);
+    const photoRefs = await collectExitPhotoRefs([exitId]);
+    if (photoRefs.length === 0) {
+      await deleteDoc(exitRef);
+      return;
+    }
+    const batch = writeBatch(db);
+    for (const photoRef of photoRefs) {
+      batch.delete(photoRef);
+    }
+    batch.delete(exitRef);
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `itemExits/${exitId}`);
   }
@@ -648,11 +1049,14 @@ export async function deleteItemExit(exitId: string): Promise<void> {
 export async function bulkDeleteItemExits(exitIds: string[]): Promise<void> {
   const CHUNK_SIZE = 400;
   try {
-    for (let i = 0; i < exitIds.length; i += CHUNK_SIZE) {
-      const chunk = exitIds.slice(i, i + CHUNK_SIZE);
+    const photoRefs = await collectExitPhotoRefs(exitIds);
+    const exitRefs = exitIds.map((id) => doc(db, 'itemExits', id));
+    const allRefs = [...photoRefs, ...exitRefs];
+    for (let i = 0; i < allRefs.length; i += CHUNK_SIZE) {
+      const chunk = allRefs.slice(i, i + CHUNK_SIZE);
       const batch = writeBatch(db);
-      for (const id of chunk) {
-        batch.delete(doc(db, 'itemExits', id));
+      for (const ref of chunk) {
+        batch.delete(ref);
       }
       await batch.commit();
     }

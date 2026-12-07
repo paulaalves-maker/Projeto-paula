@@ -12,7 +12,12 @@ import {
   Warehouse,
   X,
 } from 'lucide-react';
-import { formatNumberPtBr } from '../types/inventory';
+import {
+  TIPO_PLANILHA_LABELS,
+  TIPO_PLANILHA_ORDER,
+  TipoPlanilha,
+  formatNumberPtBr,
+} from '../types/inventory';
 
 export type WorkspaceTab = 'lista' | 'kanban' | 'saidas' | 'manual' | 'planilha' | 'historico';
 
@@ -25,6 +30,8 @@ interface LocationSummary {
 interface SidebarProps {
   activeTab: WorkspaceTab;
   onSelectTab: (tab: WorkspaceTab) => void;
+  activePlanilha: TipoPlanilha;
+  onSelectPlanilha: (planilha: TipoPlanilha) => void;
   totalItens: number;
   totalExits: number;
   pendingCollectionCount?: number;
@@ -45,6 +52,8 @@ interface SidebarProps {
 export function Sidebar({
   activeTab,
   onSelectTab,
+  activePlanilha,
+  onSelectPlanilha,
   totalItens,
   totalExits,
   pendingCollectionCount = 0,
@@ -69,7 +78,7 @@ export function Sidebar({
     pendingCount?: number;
     adminOnly?: boolean;
   }[] = [
-    { id: 'lista', label: 'Itens Vencidos', icon: LayoutList, count: totalItens },
+    { id: 'lista', label: 'Itens da Planilha', icon: LayoutList, count: totalItens },
     { id: 'kanban', label: 'Kanban Operacional', icon: Kanban, count: totalItens, adminOnly: true },
     {
       id: 'saidas',
@@ -105,6 +114,27 @@ export function Sidebar({
       </div>
 
       <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+        <div className="px-2 pb-3 border-b border-slate-100 space-y-1.5">
+          <label htmlFor="sidebar-planilha-select" className="block text-[11px] font-medium text-slate-500">
+            Planilha ativa
+          </label>
+          <select
+            id="sidebar-planilha-select"
+            value={activePlanilha}
+            onChange={(e) => {
+              onSelectPlanilha(e.target.value as TipoPlanilha);
+              onCloseMobile();
+            }}
+            className="w-full px-2.5 py-1.5 text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700 cursor-pointer"
+          >
+            {TIPO_PLANILHA_ORDER.map((planKey) => (
+              <option key={planKey} value={planKey}>
+                {TIPO_PLANILHA_LABELS[planKey]}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <nav aria-label="Navegação principal" className="space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
