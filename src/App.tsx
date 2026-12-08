@@ -10,6 +10,7 @@ import {
   Plus,
   X,
 } from 'lucide-react';
+import { DemandForecastView } from './components/DemandForecastView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExitPhotosModal } from './components/ExitPhotosModal';
 import { ExitsHistoryView } from './components/ExitsHistoryView';
@@ -30,6 +31,7 @@ import {
   bulkUpdateStatus,
   confirmExitCollection,
   createManualExpiredItem,
+  createManualExpiredItemsBatch,
   deleteAllSpreadsheetImports,
   deleteExpiredItem,
   deleteImportBatch,
@@ -207,6 +209,14 @@ function WarehouseWorkspace() {
     [exitsScope, exits, activeExits],
   );
 
+  const allPendingExits = useMemo(
+    () =>
+      exits.filter(
+        (ex) => normalizeStatusRecolhimento(ex.statusRecolhimento) === 'aguardando_recolhimento',
+      ),
+    [exits],
+  );
+
   const planilhaSummary = useMemo(() => {
     const map = new Map<
       TipoPlanilha,
@@ -322,6 +332,7 @@ function WarehouseWorkspace() {
     lista: 'Itens da Planilha',
     kanban: 'Kanban Operacional',
     saidas: 'Saídas Registradas',
+    previsao: 'Previsão de Demanda (Semana)',
     manual: 'Cadastro Manual',
     planilha: 'Extração de Planilha',
     historico: 'Histórico de Importações',
@@ -330,6 +341,9 @@ function WarehouseWorkspace() {
   function handleSelectPlanilha(nextPlanilha: TipoPlanilha) {
     if (nextPlanilha === activePlanilha) return;
     setActivePlanilha(nextPlanilha);
+    if (nextPlanilha !== 'recebimentos_matriz' && activeTab === 'previsao') {
+      setActiveTab('lista');
+    }
     setLocationFilter('');
     setPresetFilter(null);
     setInspectingItemId(null);
@@ -349,6 +363,14 @@ function WarehouseWorkspace() {
       collectorDisplayName || 'Operador',
     );
     showToast(`Item cadastrado em ${TIPO_PLANILHA_LABELS[activePlanilha]}.`);
+  }
+
+  async function handleManualCreateBatch(itemsToCreate: ExpiredItemInput[]) {
+    if (!user || itemsToCreate.length === 0) return;
+    await createManualExpiredItemsBatch(user.uid, itemsToCreate, activePlanilha);
+    showToast(
+      `${itemsToCreate.length} ${itemsToCreate.length === 1 ? 'item cadastrado' : 'itens cadastrados'} em ${TIPO_PLANILHA_LABELS[activePlanilha]}.`,
+    );
   }
 
   async function handleEditSave(data: ExpiredItemInput) {
@@ -418,7 +440,7 @@ function WarehouseWorkspace() {
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-14 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0 sticky top-0 z-20">
+        <header className="h-14 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0 sticky top-0 z-20 print:hidden">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -483,21 +505,32 @@ function WarehouseWorkspace() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-[1360px] w-full mx-auto space-y-6">
-          <section aria-label="Planilhas do Depósito 14" className="space-y-2">
-            <div className="flex items-center justify-between gap-2 px-0.5">
+        <main className="flex-1 p-4 sm:p-6 max-w-[1360px] w-full mx-auto space-y-6 print:p-0 print:max-w-none">
+          <section aria-label="Planilhas do Depósito 14" className="space-y-2 print:hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
               <span className="text-xs font-medium text-slate-500">
                 Selecione a planilha para consultar, importar ou registrar saídas
               </span>
-              {effectiveIsAdmin && activeTab !== 'planilha' && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('planilha')}
-                  className="text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  Importar em {TIPO_PLANILHA_LABELS[activePlanilha]}
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-3">
+                {activePlanilha === 'recebimentos_matriz' && activeTab !== 'previsao' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('previsao')}
+                    className="text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Previsão de Demanda (Semana)
+                  </button>
+                )}
+                {effectiveIsAdmin && activeTab !== 'planilha' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('planilha')}
+                    className="text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Importar em {TIPO_PLANILHA_LABELS[activePlanilha]}
+                  </button>
+                )}
+              </div>
             </div>
             <div className="bg-slate-200 border border-slate-200 rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px">
               {planilhaSummary.map((plan) => {
@@ -551,7 +584,7 @@ function WarehouseWorkspace() {
 
           <section
             aria-label={`Resumo da planilha ${TIPO_PLANILHA_LABELS[activePlanilha]}`}
-            className="bg-white border border-slate-200 rounded-xl overflow-hidden"
+            className="bg-white border border-slate-200 rounded-xl overflow-hidden print:hidden"
           >
             <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
               <button
@@ -727,6 +760,11 @@ function WarehouseWorkspace() {
               }}
               onGoManual={() => setActiveTab('manual')}
               onGoSpreadsheet={() => setActiveTab('planilha')}
+              onOpenDemandForecast={
+                activePlanilha === 'recebimentos_matriz'
+                  ? () => setActiveTab('previsao')
+                  : undefined
+              }
             />
           )}
 
@@ -759,12 +797,18 @@ function WarehouseWorkspace() {
               planilhaScope={exitsScope}
               onChangePlanilhaScope={setExitsScope}
               exits={scopedExits}
+              allPendingExits={allPendingExits}
               loading={loadingExits}
               hasAvailableItems={metrics.hasAvailableForExit}
               canReverse={effectiveIsAdmin}
               defaultCollectorName={collectorDisplayName}
               onOpenNewExit={() => openExitModalForItem(null)}
               onOpenExitPhotos={(ex) => setInspectingExitId(ex.id)}
+              onOpenDemandForecast={
+                activePlanilha === 'recebimentos_matriz'
+                  ? () => setActiveTab('previsao')
+                  : undefined
+              }
               onConfirmCollection={async (exitId, recolhidoPor, observacaoRecolhimento) => {
                 await confirmExitCollection(exitId, user.uid, recolhidoPor, observacaoRecolhimento);
                 showToast('Recolhimento confirmado pela separação.');
@@ -788,6 +832,17 @@ function WarehouseWorkspace() {
             />
           )}
 
+          {activeTab === 'previsao' && activePlanilha === 'recebimentos_matriz' && (
+            <DemandForecastView
+              items={activeItems}
+              exits={activeExits}
+              loading={loadingData || loadingExits}
+              generatedBy={collectorDisplayName || undefined}
+              hasAvailableItems={metrics.hasAvailableForExit}
+              onOpenNewExit={() => openExitModalForItem(null)}
+            />
+          )}
+
           {activeTab === 'manual' && (
             <ManualEntryForm
               activePlanilha={activePlanilha}
@@ -798,6 +853,7 @@ function WarehouseWorkspace() {
               isAdmin={effectiveIsAdmin}
               onNotify={showToast}
               onSubmit={handleManualCreate}
+              onSubmitBatch={handleManualCreateBatch}
             />
           )}
 

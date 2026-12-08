@@ -9,6 +9,7 @@ import {
   MapPin,
   PackageMinus,
   Shield,
+  TrendingUp,
   Warehouse,
   X,
 } from 'lucide-react';
@@ -19,7 +20,14 @@ import {
   formatNumberPtBr,
 } from '../types/inventory';
 
-export type WorkspaceTab = 'lista' | 'kanban' | 'saidas' | 'manual' | 'planilha' | 'historico';
+export type WorkspaceTab =
+  | 'lista'
+  | 'kanban'
+  | 'saidas'
+  | 'previsao'
+  | 'manual'
+  | 'planilha'
+  | 'historico';
 
 interface LocationSummary {
   ruaPalete: string;
@@ -87,6 +95,15 @@ export function Sidebar({
       count: totalExits,
       pendingCount: pendingCollectionCount,
     },
+    ...(activePlanilha === 'recebimentos_matriz'
+      ? [
+          {
+            id: 'previsao' as WorkspaceTab,
+            label: 'Previsão de Demanda',
+            icon: TrendingUp,
+          },
+        ]
+      : []),
     { id: 'manual', label: 'Cadastro Manual', icon: Keyboard },
     { id: 'planilha', label: 'Extrair de Planilha', icon: FileSpreadsheet, adminOnly: true },
     { id: 'historico', label: 'Importações', icon: History, count: totalBatches, adminOnly: true },
@@ -272,7 +289,7 @@ export function Sidebar({
 
   return (
     <>
-      <aside className="hidden lg:block shrink-0">{content}</aside>
+      <aside className="hidden lg:block shrink-0 print:hidden">{content}</aside>
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div

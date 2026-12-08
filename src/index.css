@@ -68,11 +68,13 @@
     display: block !important;
   }
 
-  #report-print-portal thead {
+  #report-print-portal thead,
+  #demand-forecast-report thead {
     display: table-header-group;
   }
 
-  #report-print-portal tr {
+  #report-print-portal tr,
+  #demand-forecast-report tr {
     break-inside: avoid;
   }
 }

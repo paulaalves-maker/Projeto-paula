@@ -4,12 +4,14 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ClipboardList,
   Clock,
   Download,
   PackageMinus,
   RotateCcw,
   Search,
   Trash2,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import {
@@ -26,18 +28,21 @@ import {
   normalizeTipoPlanilha,
 } from '../types/inventory';
 import { exportExitsToExcel } from '../utils/spreadsheet';
+import { PickingReportModal } from './PickingReportModal';
 
 interface ExitsHistoryViewProps {
   activePlanilha: TipoPlanilha;
   planilhaScope: 'atual' | 'todas';
   onChangePlanilhaScope: (scope: 'atual' | 'todas') => void;
   exits: ItemExit[];
+  allPendingExits?: ItemExit[];
   loading: boolean;
   hasAvailableItems: boolean;
   canReverse?: boolean;
   defaultCollectorName: string;
   onOpenNewExit: () => void;
   onOpenExitPhotos: (exit: ItemExit) => void;
+  onOpenDemandForecast?: () => void;
   onConfirmCollection: (
     exitId: string,
     recolhidoPor: string,
@@ -85,12 +90,14 @@ export function ExitsHistoryView({
   planilhaScope,
   onChangePlanilhaScope,
   exits,
+  allPendingExits,
   loading,
   hasAvailableItems,
   canReverse = false,
   defaultCollectorName,
   onOpenNewExit,
   onOpenExitPhotos,
+  onOpenDemandForecast,
   onConfirmCollection,
   onReopenCollection,
   onReverseExit,
@@ -115,6 +122,7 @@ export function ExitsHistoryView({
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [busyBulk, setBusyBulk] = useState(false);
+  const [pickingModalOpen, setPickingModalOpen] = useState(false);
 
   const datePresets = getDatePresets();
   const hasDateFilter = Boolean(dateFrom || dateTo);
@@ -169,6 +177,27 @@ export function ExitsHistoryView({
   const totalQuantidadeSaida = useMemo(
     () => filteredExits.reduce((sum, ex) => sum + ex.quantidadeSaida, 0),
     [filteredExits],
+  );
+
+  const scopedPendingExits = useMemo(() => {
+    const base =
+      collectionFilter === 'recolhido'
+        ? exits
+        : hasAnyFilter
+          ? filteredExits
+          : exits;
+    return base.filter(
+      (ex) => normalizeStatusRecolhimento(ex.statusRecolhimento) === 'aguardando_recolhimento',
+    );
+  }, [exits, filteredExits, collectionFilter, hasAnyFilter]);
+
+  const effectiveAllPendingExits = useMemo(
+    () =>
+      allPendingExits ??
+      exits.filter(
+        (ex) => normalizeStatusRecolhimento(ex.statusRecolhimento) === 'aguardando_recolhimento',
+      ),
+    [allPendingExits, exits],
   );
 
   function toggleSelectAll() {
@@ -357,6 +386,36 @@ export function ExitsHistoryView({
                 </option>
               ))}
             </select>
+
+            {activePlanilha === 'recebimentos_matriz' && onOpenDemandForecast && (
+              <button
+                type="button"
+                onClick={onOpenDemandForecast}
+                title="Gerar relatório de previsão de demanda com base nas saídas da semana"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <TrendingUp className="w-3.5 h-3.5" />
+                <span>Previsão de Demanda</span>
+              </button>
+            )}
+
+            {(scopedPendingExits.length > 0 || effectiveAllPendingExits.length > 0) && (
+              <button
+                type="button"
+                onClick={() => setPickingModalOpen(true)}
+                title="Gerar romaneio de picking ordenado por Rua / Palete para localização rápida"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ClipboardList className="w-3.5 h-3.5" />
+                <span>
+                  Relatório de Picking (
+                  {scopedPendingExits.length > 0
+                    ? scopedPendingExits.length
+                    : effectiveAllPendingExits.length}
+                  )
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -979,6 +1038,20 @@ export function ExitsHistoryView({
             </div>
           )}
         </div>
+      )}
+
+      {pickingModalOpen && (
+        <PickingReportModal
+          activePlanilha={activePlanilha}
+          initialScope={
+            planilhaScope === 'todas' || scopedPendingExits.length === 0 ? 'todas' : 'atual'
+          }
+          scopedPendingExits={scopedPendingExits}
+          allPendingExits={effectiveAllPendingExits}
+          defaultCollectorName={defaultCollectorName}
+          onConfirmCollection={onConfirmCollection}
+          onClose={() => setPickingModalOpen(false)}
+        />
       )}
     </div>
   );

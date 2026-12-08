@@ -22,6 +22,10 @@ import {
   normalizeTipoPlanilha,
   sanitizeItemInput,
 } from '../types/inventory';
+import {
+  DemandForecastReport,
+  ForecastCriticality,
+} from './demandForecast';
 
 export interface ColumnMapping {
   descricao: string;
@@ -741,3 +745,293 @@ export function exportExitsToExcel(exits: ItemExit[], tipoPlanilha?: TipoPlanilh
   const slug = tipoPlanilha ? TIPO_PLANILHA_FILE_SLUGS[tipoPlanilha] : 'todas_planilhas';
   XLSX.writeFile(workbook, `deposito_14_saidas_${slug}_${todayStr}.xlsx`);
 }
+
+const CRITICALITY_LABELS: Record<ForecastCriticality, string> = {
+  critico: 'Crítico (Ruptura)',
+  atencao: 'Repor em breve',
+  adequado: 'Suficiente',
+  sem_giro: 'Sem saída na semana',
+};
+
+export function exportDemandForecastToExcel(
+  report: DemandForecastReport,
+  generatedBy?: string,
+): void {
+  const now = new Date();
+  const emittedAt = now.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  const forecastRows: Record<string, string | number>[] = report.rows.map((row, idx) => ({
+    '#': idx + 1,
+    'Descrição do Produto': row.descricao,
+    Unidade: row.unidade,
+    'Lotes em Estoque': row.lotesCount,
+    'Endereços (Rua/Palete)': row.ruasResumo,
+    'Saldo Atual': row.saldoAtual,
+    [`Saída (${report.periodDays}d)`]: row.saidaSemana,
+    'Movimentações': row.qtdMovimentacoes,
+    'Média Diária': row.mediaDiaria,
+    [`Previsão Base (${report.horizonDays}d)`]: row.demandaBase,
+    [`Margem Seg. (+${report.safetyPercent}%)`]: row.estoqueSeguranca,
+    [`Demanda Prevista (${report.horizonDays}d)`]: row.demandaComSeguranca,
+    'Cobertura Atual (dias)': row.coberturaDias === null ? 'Sem giro' : row.coberturaDias,
+    'Reposição Sugerida': row.necessidadeReposicao,
+    Situação: CRITICALITY_LABELS[row.criticidade],
+  }));
+
+  forecastRows.push({
+    '#': '',
+    'Descrição do Produto': 'TOTAL GERAL',
+    Unidade: '',
+    'Lotes em Estoque': '',
+    'Endereços (Rua/Palete)': `${report.rows.length} produtos`,
+    'Saldo Atual': report.totals.totalSaldoAtual,
+    [`Saída (${report.periodDays}d)`]: report.totals.totalSaidaSemana,
+    'Movimentações': report.totals.totalExitsCount,
+    'Média Diária': report.totals.mediaDiariaGeral,
+    [`Previsão Base (${report.horizonDays}d)`]: report.totals.totalDemandaBase,
+    [`Margem Seg. (+${report.safetyPercent}%)`]: Number(
+      (report.totals.totalDemandaComSeguranca - report.totals.totalDemandaBase).toFixed(3),
+    ),
+    [`Demanda Prevista (${report.horizonDays}d)`]: report.totals.totalDemandaComSeguranca,
+    'Cobertura Atual (dias)': '',
+    'Reposição Sugerida': report.totals.totalNecessidadeReposicao,
+    Situação: '',
+  });
+
+  const forecastSheet = XLSX.utils.json_to_sheet(forecastRows);
+  forecastSheet['!cols'] = [
+    { wch: 6 },
+    { wch: 38 },
+    { wch: 10 },
+    { wch: 16 },
+    { wch: 24 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 20 },
+    { wch: 20 },
+    { wch: 18 },
+    { wch: 20 },
+  ];
+
+  const summaryRows: (string | number)[][] = [
+    ['Relatório de Previsão de Demanda — Recebimentos Matriz (Depósito 14)', '', ''],
+    ['Período analisado', `${formatIsoToBrDate(report.startIso)} a ${formatIsoToBrDate(report.endIso)} (${report.periodDays} dias)`, ''],
+    ['Horizonte da previsão', `${report.horizonDays} dias`, ''],
+    ['Margem de segurança', `${report.safetyPercent}%`, ''],
+    ['Emitido em', emittedAt, ''],
+    ['Emitido por', generatedBy || 'Equipe Depósito 14', ''],
+    ['', '', ''],
+    ['Indicador', 'Valor', ''],
+    ['Produtos com saída na semana', report.totals.totalSkusComSaida, ''],
+    ['Total de movimentações de saída', report.totals.totalExitsCount, ''],
+    ['Volume total de saídas na semana', report.totals.totalSaidaSemana, ''],
+    ['Média diária geral', report.totals.mediaDiariaGeral, ''],
+    ['Demanda prevista (com segurança)', report.totals.totalDemandaComSeguranca, ''],
+    ['Saldo atual em Recebimentos Matriz', report.totals.totalSaldoAtual, ''],
+    ['Reposição sugerida à Matriz', report.totals.totalNecessidadeReposicao, ''],
+    ['Produtos críticos (abaixo da previsão base)', report.totals.criticosCount, ''],
+    ['Produtos em atenção (abaixo da margem)', report.totals.atencaoCount, ''],
+    ['', '', ''],
+    ['Distribuição Diária na Semana', 'Qtd. Saída', 'Movimentações'],
+    ...report.dailySeries.map((d) => [
+      `${d.weekdayLabel} ${d.shortLabel}`,
+      d.totalSaida,
+      d.exitCount,
+    ]),
+    ['', '', ''],
+    ['Saídas por Motivo', 'Qtd. Saída', 'Participação (%)'],
+    ...report.motivoSummary.map((m) => [m.label, m.quantidade, `${m.sharePercent}%`]),
+  ];
+
+  const summarySheet = XLSX.utils.aoa_to_sheet(summaryRows);
+  summarySheet['!cols'] = [{ wch: 42 }, { wch: 26 }, { wch: 18 }];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, forecastSheet, 'Previsão de Demanda');
+  XLSX.utils.book_append_sheet(workbook, summarySheet, 'Resumo e Parâmetros');
+
+  const todayStr = now.toISOString().slice(0, 10);
+  XLSX.writeFile(workbook, `deposito_14_previsao_demanda_matriz_${todayStr}.xlsx`);
+}
+
+export interface PickingAddressGroup {
+  ruaPalete: string;
+  items: ItemExit[];
+  totalQuantidade: number;
+}
+
+export function sortExitsForPicking(
+  exits: ItemExit[],
+  sortBy: 'endereco' | 'data' | 'produto' = 'endereco',
+): ItemExit[] {
+  const copy = [...exits];
+  copy.sort((a, b) => {
+    const locA = (a.ruaPalete || 'ZZZ Sem endereço').trim();
+    const locB = (b.ruaPalete || 'ZZZ Sem endereço').trim();
+    const descA = (a.descricao || '').trim();
+    const descB = (b.descricao || '').trim();
+    const dateA = (a.dataSaida || '').trim();
+    const dateB = (b.dataSaida || '').trim();
+
+    if (sortBy === 'data') {
+      const cmpDate = dateA.localeCompare(dateB);
+      if (cmpDate !== 0) return cmpDate;
+      const cmpLoc = locA.localeCompare(locB, 'pt-BR', { numeric: true, sensitivity: 'base' });
+      if (cmpLoc !== 0) return cmpLoc;
+      return descA.localeCompare(descB, 'pt-BR', { numeric: true, sensitivity: 'base' });
+    }
+
+    if (sortBy === 'produto') {
+      const cmpDesc = descA.localeCompare(descB, 'pt-BR', { numeric: true, sensitivity: 'base' });
+      if (cmpDesc !== 0) return cmpDesc;
+      return locA.localeCompare(locB, 'pt-BR', { numeric: true, sensitivity: 'base' });
+    }
+
+    // Default: natural alphanumeric route order by Rua / Palete -> Produto -> Lote
+    const cmpLoc = locA.localeCompare(locB, 'pt-BR', { numeric: true, sensitivity: 'base' });
+    if (cmpLoc !== 0) return cmpLoc;
+    const cmpDesc = descA.localeCompare(descB, 'pt-BR', { numeric: true, sensitivity: 'base' });
+    if (cmpDesc !== 0) return cmpDesc;
+    return (a.lote || '').localeCompare(b.lote || '', 'pt-BR', {
+      numeric: true,
+      sensitivity: 'base',
+    });
+  });
+  return copy;
+}
+
+export function groupPickingByAddress(exits: ItemExit[]): PickingAddressGroup[] {
+  const ordered = sortExitsForPicking(exits, 'endereco');
+  const map = new Map<string, PickingAddressGroup>();
+
+  for (const ex of ordered) {
+    const key = ex.ruaPalete?.trim() || 'Sem endereço';
+    const existing = map.get(key);
+    if (existing) {
+      existing.items.push(ex);
+      existing.totalQuantidade = Number((existing.totalQuantidade + ex.quantidadeSaida).toFixed(4));
+    } else {
+      map.set(key, {
+        ruaPalete: key,
+        items: [ex],
+        totalQuantidade: Number(ex.quantidadeSaida.toFixed(4)),
+      });
+    }
+  }
+
+  return Array.from(map.values());
+}
+
+export function exportPickingReportToExcel(
+  exits: ItemExit[],
+  options?: {
+    scopeLabel?: string;
+    generatedBy?: string;
+    sortBy?: 'endereco' | 'data' | 'produto';
+  },
+): void {
+  const ordered = sortExitsForPicking(exits, options?.sortBy || 'endereco');
+  const groups = groupPickingByAddress(ordered);
+  const now = new Date();
+  const emittedAt = now.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+
+  const totalQtd = ordered.reduce((sum, ex) => sum + ex.quantidadeSaida, 0);
+
+  const routeRows: Record<string, string | number>[] = ordered.map((ex, idx) => ({
+    Ordem: idx + 1,
+    'Rua / Palete': ex.ruaPalete || 'Sem endereço',
+    'Descrição do Produto': ex.descricao,
+    Unidade: ex.unidade || 'UN',
+    Lote: ex.lote || '',
+    Validade: ex.dataValidade ? formatIsoToBrDate(ex.dataValidade) : '',
+    'Qtd. a Recolher': ex.quantidadeSaida,
+    Planilha: TIPO_PLANILHA_LABELS[normalizeTipoPlanilha(ex.tipoPlanilha)],
+    Motivo: MOTIVO_SAIDA_LABELS[ex.motivoSaida],
+    Solicitante: ex.responsavel,
+    'Documento / NF': ex.documentoRef || '',
+    'Data Solicitação': formatIsoToBrDate(ex.dataSaida),
+    Observações: ex.observacoes || '',
+    'Conferência (OK)': '[   ]',
+  }));
+
+  routeRows.push({
+    Ordem: '',
+    'Rua / Palete': `${groups.length} endereços`,
+    'Descrição do Produto': 'TOTAL A RECOLHER',
+    Unidade: '',
+    Lote: '',
+    Validade: '',
+    'Qtd. a Recolher': Number(totalQtd.toFixed(4)),
+    Planilha: '',
+    Motivo: '',
+    Solicitante: '',
+    'Documento / NF': '',
+    'Data Solicitação': '',
+    Observações: `${ordered.length} ${ordered.length === 1 ? 'item' : 'itens'}`,
+    'Conferência (OK)': '',
+  });
+
+  const routeSheet = XLSX.utils.json_to_sheet(routeRows);
+  routeSheet['!cols'] = [
+    { wch: 7 },
+    { wch: 24 },
+    { wch: 38 },
+    { wch: 10 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 22 },
+    { wch: 20 },
+    { wch: 22 },
+    { wch: 18 },
+    { wch: 15 },
+    { wch: 28 },
+    { wch: 16 },
+  ];
+
+  const addressSummaryRows: (string | number)[][] = [
+    ['Romaneio de Picking — Itens a Recolher (Depósito 14)', '', ''],
+    ['Escopo', options?.scopeLabel || 'Depósito 14', ''],
+    ['Emitido em', emittedAt, ''],
+    ['Emitido por', options?.generatedBy || 'Equipe Depósito 14', ''],
+    ['Total de itens a recolher', ordered.length, ''],
+    ['Total de endereços (paradas)', groups.length, ''],
+    ['Quantidade total a recolher', Number(totalQtd.toFixed(4)), ''],
+    ['', '', ''],
+    ['Parada', 'Rua / Palete', 'Itens', 'Qtd. Total'],
+    ...groups.map((g, idx) => [
+      idx + 1,
+      g.ruaPalete,
+      g.items.length,
+      g.totalQuantidade,
+    ]),
+  ];
+
+  const addressSheet = XLSX.utils.aoa_to_sheet(addressSummaryRows);
+  addressSheet['!cols'] = [{ wch: 14 }, { wch: 30 }, { wch: 14 }, { wch: 16 }];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, routeSheet, 'Rota de Picking');
+  XLSX.utils.book_append_sheet(workbook, addressSheet, 'Paradas por Endereço');
+
+  const todayStr = now.toISOString().slice(0, 10);
+  XLSX.writeFile(workbook, `deposito_14_picking_recolhimento_${todayStr}.xlsx`);
+}
+
+

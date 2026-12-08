@@ -11,6 +11,7 @@ import {
   Pencil,
   Search,
   Trash2,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import {
@@ -60,6 +61,7 @@ interface InventoryTableProps {
   onBulkDelete: (itemIds: string[]) => Promise<void>;
   onGoManual: () => void;
   onGoSpreadsheet: () => void;
+  onOpenDemandForecast?: () => void;
 }
 
 type SortKey = 'dataValidade' | 'saldoAtual' | 'descricao' | 'ruaPalete';
@@ -85,6 +87,7 @@ export function InventoryTable({
   onBulkDelete,
   onGoManual,
   onGoSpreadsheet,
+  onOpenDemandForecast,
 }: InventoryTableProps) {
   const planilhaLabel = TIPO_PLANILHA_LABELS[activePlanilha];
   const [searchTerm, setSearchTerm] = useState('');
@@ -378,6 +381,18 @@ export function InventoryTable({
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>Exportar 4 Planilhas</span>
             </button>
+
+            {activePlanilha === 'recebimentos_matriz' && onOpenDemandForecast && (
+              <button
+                type="button"
+                onClick={onOpenDemandForecast}
+                title="Gerar relatório de previsão de demanda com base nas saídas da semana"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <TrendingUp className="w-3.5 h-3.5" />
+                <span>Previsão de Demanda</span>
+              </button>
+            )}
           </div>
         </div>
 

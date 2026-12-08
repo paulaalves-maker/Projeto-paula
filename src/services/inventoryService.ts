@@ -283,6 +283,61 @@ export async function createManualExpiredItem(
   }
 }
 
+export async function createManualExpiredItemsBatch(
+  uid: string,
+  rawInputs: ExpiredItemInput[],
+  tipoPlanilha: TipoPlanilha = 'vencidos',
+): Promise<string[]> {
+  if (rawInputs.length === 0) return [];
+  const targetPlanilha = normalizeTipoPlanilha(tipoPlanilha);
+  const createdIds: string[] = [];
+  const CHUNK_SIZE = 380;
+
+  try {
+    for (let i = 0; i < rawInputs.length; i += CHUNK_SIZE) {
+      const chunk = rawInputs.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      const nowServer = serverTimestamp();
+
+      for (const rawInput of chunk) {
+        const data = sanitizeItemInput(rawInput);
+        const itemId = generateSafeId('item');
+        createdIds.push(itemId);
+        const docRef = doc(db, 'expiredItems', itemId);
+
+        const payload: Record<string, unknown> = {
+          descricao: data.descricao,
+          unidade: data.unidade,
+          lote: data.lote,
+          dataValidade: data.dataValidade,
+          saldoAtual: data.saldoAtual,
+          ruaPalete: data.ruaPalete,
+          deposito: DEPOSITO_PADRAO,
+          tipoPlanilha: normalizeTipoPlanilha(data.tipoPlanilha || targetPlanilha),
+          statusTratativa: data.statusTratativa,
+          etapaKanban: data.etapaKanban || 'lote_ajustado',
+          origemCadastro: 'manual',
+          ownerId: uid,
+          createdAt: nowServer,
+          updatedAt: nowServer,
+        };
+
+        if (data.observacoes) {
+          payload.observacoes = data.observacoes;
+        }
+
+        batch.set(docRef, payload);
+      }
+
+      await batch.commit();
+    }
+
+    return createdIds;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, 'expiredItems');
+  }
+}
+
 export function subscribeItemPhotos(
   itemId: string,
   onData: (photos: ItemPhoto[]) => void,
