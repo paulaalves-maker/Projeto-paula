@@ -32,7 +32,7 @@ service cloud.firestore {
     }
 
     function isValidTipoPlanilha(val) {
-      return val is string && val in ['vencidos', 'avariados', 'recebimentos_matriz', 'recebimentos_agroexpress'];
+      return val is string && val in ['vencidos', 'vencidos_kasinq', 'avariados', 'recebimentos_matriz', 'recebimentos_agroexpress', 'recebimentos_rio_real'];
     }
 
     function isPlanilhaImmutable() {
@@ -50,6 +50,7 @@ service cloud.firestore {
         'descricao',
         'unidade',
         'marca',
+        'fornecedor',
         'lote',
         'dataValidade',
         'saldoAtual',
@@ -85,6 +86,7 @@ service cloud.firestore {
         data.descricao is string && data.descricao.size() <= 200 &&
         (!('unidade' in data) || (data.unidade is string && data.unidade.size() <= 30)) &&
         (!('marca' in data) || (data.marca is string && data.marca.size() <= 100)) &&
+        (!('fornecedor' in data) || (data.fornecedor is string && data.fornecedor.size() <= 120)) &&
         data.lote is string && data.lote.size() <= 80 &&
         data.dataValidade is string && data.dataValidade.size() <= 10 && (data.dataValidade == '' || (data.dataValidade.size() == 10 && data.dataValidade.matches('^\\d{4}-\\d{2}-\\d{2}$'))) &&
         (data.saldoAtual is int || data.saldoAtual is float) && data.saldoAtual >= 0 && data.saldoAtual <= 10000000 &&
@@ -160,6 +162,7 @@ service cloud.firestore {
         'descricao',
         'unidade',
         'marca',
+        'fornecedor',
         'lote',
         'dataValidade',
         'ruaPalete',
@@ -208,6 +211,7 @@ service cloud.firestore {
         data.descricao is string && data.descricao.size() <= 200 &&
         data.unidade is string && data.unidade.size() <= 30 &&
         (!('marca' in data) || (data.marca is string && data.marca.size() <= 100)) &&
+        (!('fornecedor' in data) || (data.fornecedor is string && data.fornecedor.size() <= 120)) &&
         data.lote is string && data.lote.size() <= 80 &&
         data.dataValidade is string && data.dataValidade.size() <= 10 && (data.dataValidade == '' || (data.dataValidade.size() == 10 && data.dataValidade.matches('^\\d{4}-\\d{2}-\\d{2}$'))) &&
         data.ruaPalete is string && data.ruaPalete.size() <= 80 &&
@@ -308,6 +312,8 @@ service cloud.firestore {
               (incoming().diff(existing()).affectedKeys().hasOnly([
                 'descricao',
                 'unidade',
+                'marca',
+                'fornecedor',
                 'lote',
                 'dataValidade',
                 'saldoAtual',

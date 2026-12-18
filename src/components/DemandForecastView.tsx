@@ -67,7 +67,9 @@ export function DemandForecastView({
   const [horizonDays, setHorizonDays] = useState<ForecastHorizonDays>(7);
   const [safetyPercent, setSafetyPercent] = useState<number>(20);
   const [motivoFilter, setMotivoFilter] = useState<ForecastMotivoFilter>('todos');
+  const [fornecedorFilter, setFornecedorFilter] = useState<string>('todos');
   const [includeZeroExitItems, setIncludeZeroExitItems] = useState(false);
+  const [hideZeroBalance, setHideZeroBalance] = useState(false);
   const [criticalityFilter, setCriticalityFilter] = useState<'todos' | ForecastCriticality>('todos');
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -87,6 +89,7 @@ export function DemandForecastView({
         horizonDays,
         safetyPercent,
         motivoFilter,
+        fornecedorFilter,
         includeZeroExitItems,
       }),
     [
@@ -96,24 +99,34 @@ export function DemandForecastView({
       horizonDays,
       safetyPercent,
       motivoFilter,
+      fornecedorFilter,
       includeZeroExitItems,
     ],
+  );
+
+  const zeroBalanceCount = useMemo(
+    () => report.rows.filter((row) => row.saldoAtual <= 0).length,
+    [report.rows],
   );
 
   const filteredRows = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return report.rows.filter((row) => {
+      if (hideZeroBalance && row.saldoAtual <= 0) {
+        return false;
+      }
       if (criticalityFilter !== 'todos' && row.criticidade !== criticalityFilter) {
         return false;
       }
       if (!q) return true;
       return (
         row.descricao.toLowerCase().includes(q) ||
+        row.fornecedorResumo.toLowerCase().includes(q) ||
         row.unidade.toLowerCase().includes(q) ||
         row.ruasResumo.toLowerCase().includes(q)
       );
     });
-  }, [report.rows, criticalityFilter, searchTerm]);
+  }, [report.rows, hideZeroBalance, criticalityFilter, searchTerm]);
 
   const maxDailyVolume = useMemo(
     () => Math.max(1, ...report.dailySeries.map((d) => d.totalSaida)),
@@ -276,6 +289,27 @@ export function DemandForecastView({
               </select>
             </label>
 
+            <label className="inline-flex items-center gap-1.5 text-slate-600">
+              <span className="font-medium">Fornecedor:</span>
+              <select
+                aria-label="Filtrar por fornecedor na previsão"
+                value={fornecedorFilter}
+                onChange={(e) => setFornecedorFilter(e.target.value)}
+                className="px-2.5 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-700 max-w-[200px] cursor-pointer"
+              >
+                <option value="todos">Todos os fornecedores</option>
+                {report.availableSuppliers.list.map((sup) => (
+                  <option key={sup} value={sup}>
+                    {sup}
+                  </option>
+                ))}
+                {report.availableSuppliers.hasWithout &&
+                  report.availableSuppliers.list.length > 0 && (
+                    <option value="__sem_fornecedor__">Sem fornecedor</option>
+                  )}
+              </select>
+            </label>
+
             <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -285,6 +319,18 @@ export function DemandForecastView({
               />
               <span>Incluir itens sem saída na semana ({report.totals.semGiroCount})</span>
             </label>
+
+            <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={hideZeroBalance}
+                onChange={(e) => setHideZeroBalance(e.target.checked)}
+                className="rounded border-slate-300 text-blue-700"
+              />
+              <span>
+                Ocultar zerados{zeroBalanceCount > 0 ? ` (${zeroBalanceCount})` : ''}
+              </span>
+            </label>
           </div>
 
           <div className="relative w-full sm:w-64">
@@ -293,7 +339,7 @@ export function DemandForecastView({
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Buscar produto ou endereço..."
+              placeholder="Buscar produto, fornecedor ou endereço..."
               className="w-full pl-8 pr-7 py-1.5 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-blue-700"
             />
             {searchTerm && (
@@ -622,8 +668,19 @@ export function DemandForecastView({
                             <div className="font-medium text-slate-900 leading-snug">
                               {row.descricao}
                             </div>
-                            <div className="text-[11px] text-slate-500 mt-0.5">
-                              {row.lotesCount} {row.lotesCount === 1 ? 'lote' : 'lotes'} ·{' '}
+                            <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                              {row.fornecedorResumo && (
+                                <>
+                                  <span className="font-medium text-slate-700">
+                                    {row.fornecedorResumo}
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                </>
+                              )}
+                              <span>
+                                {row.lotesCount} {row.lotesCount === 1 ? 'lote' : 'lotes'}
+                              </span>
+                              <span aria-hidden="true">·</span>
                               <span className="font-mono">{row.ruasResumo}</span>
                             </div>
                           </td>

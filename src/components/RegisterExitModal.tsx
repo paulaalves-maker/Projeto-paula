@@ -71,6 +71,8 @@ export function RegisterExitModal({
     return availableItems.filter(
       (i) =>
         i.descricao.toLowerCase().includes(q) ||
+        (i.marca || '').toLowerCase().includes(q) ||
+        (i.fornecedor || '').toLowerCase().includes(q) ||
         i.unidade.toLowerCase().includes(q) ||
         i.lote.toLowerCase().includes(q) ||
         i.ruaPalete.toLowerCase().includes(q),
@@ -215,7 +217,7 @@ export function RegisterExitModal({
                 type="text"
                 value={itemSearch}
                 onChange={(e) => setItemSearch(e.target.value)}
-                placeholder="Filtrar item por nome, unidade, lote ou rua/palete..."
+                placeholder="Filtrar item por nome, marca, fornecedor, unidade, lote ou rua/palete..."
                 className="w-full px-3 py-1.5 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-blue-700"
               />
               <select
@@ -237,8 +239,11 @@ export function RegisterExitModal({
                 ) : (
                   filteredSelectorItems.map((item) => (
                     <option key={item.id} value={item.id}>
-                      {item.descricao || 'Sem descrição'} · {item.unidade || '—'} · Lote{' '}
-                      {item.lote || '—'} · {item.ruaPalete || 'Sem endereço'} (Saldo:{' '}
+                      {item.descricao || 'Sem descrição'} ·{' '}
+                      {item.marca ? `${item.marca} · ` : ''}
+                      {item.fornecedor ? `${item.fornecedor} · ` : ''}
+                      {item.unidade || '—'} · Lote {item.lote || '—'} ·{' '}
+                      {item.ruaPalete || 'Sem endereço'} (Saldo:{' '}
                       {formatNumberPtBr(item.saldoAtual)})
                     </option>
                   ))
@@ -259,6 +264,18 @@ export function RegisterExitModal({
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+                {selectedItem.marca && (
+                  <>
+                    <span className="font-medium text-slate-700">{selectedItem.marca}</span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
+                {selectedItem.fornecedor && (
+                  <>
+                    <span className="text-slate-700">{selectedItem.fornecedor}</span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
                 <span className="font-mono">{selectedItem.unidade || '—'}</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono">Lote {selectedItem.lote || '—'}</span>

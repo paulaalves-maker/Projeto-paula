@@ -63,33 +63,123 @@ function normalizeLabel(value: string): string {
 
 function cleanProductDescription(raw: string): string {
   let text = raw.replace(/\s+/g, ' ').trim();
+
   // Strip trailing inline metadata fragments commonly appended by ERPs
-  text = text.replace(
-    /\s*[-–|]?\s*(?:lote|lt\.?|lot\.?|fab\.?|fabricacao|validade|val\.?|venc\.?|fci|rastro)\s*[:=\-].*$/i,
-    '',
-  );
+  // without harming legitimate words like "BALDE 20 LT", "LOTUS" or "VALERIANA".
+  text = text
+    .replace(
+      /\s*[\(\[]?\s*[-–|\/]?\s*\b(?:n[º°o.]?\s*(?:do\s*)?lote|num(?:ero)?\.?\s*(?:do\s*)?lote|cod\.?\s*lote|lote|validade|fabricacao|vencimento|fci|rastro|cprodanvisa|gtin|ean)\b\s*(?:[:=\-#\/]|\s+(?=[A-Za-z0-9])).*/i,
+      '',
+    )
+    .replace(
+      /\s*[\(\[]?\s*[-–|\/]?\s*\b(?:lt|lot|fab|val|venc)\s*(?:[:=\-#]|\.\s*[:=\-#]?\s*(?=\d|[A-Za-z0-9]{2})|\s+(?=\d)).*/i,
+      '',
+    )
+    .replace(/\s*[\(\[]?\s*[-–|\/]?\s*\b[LFV]\s*[:=]\s*[A-Za-z0-9].*/i, '')
+    .replace(/[\s\-–|\/(\[]+$/, '');
+
   return text.trim().slice(0, FIELD_LIMITS.descricaoMax);
+}
+
+const LOTE_BLACKLIST = new Set([
+  'VAL',
+  'VALID',
+  'VALIDADE',
+  'FAB',
+  'FABRIC',
+  'FABRICACAO',
+  'VENC',
+  'VENCIMENTO',
+  'QTD',
+  'QTDE',
+  'QUANT',
+  'QUANTIDADE',
+  'UN',
+  'UND',
+  'UNID',
+  'UNIDADE',
+  'NAO',
+  'INF',
+  'INFO',
+  'INFORMADO',
+  'INFORMADA',
+  'SEM',
+  'ZERO',
+  'NENHUM',
+  'DT',
+  'DATA',
+  'NR',
+  'NUM',
+  'NUMERO',
+  'NO',
+  'DO',
+  'DA',
+  'DE',
+  'FCI',
+  'R',
+  'RS',
+  'KG',
+  'LT',
+  'CX',
+  'PC',
+  'NA',
+  'NI',
+  'OK',
+  'RASTRO',
+  'PARTIDA',
+  'LOTE',
+  'LOT',
+  'SERIE',
+  'OBS',
+  'ITEM',
+  'PROD',
+]);
+
+function validateLoteCandidate(
+  rawCandidate: string,
+  text: string,
+  matchStart: number,
+  matchEnd: number,
+): string | null {
+  const nextChar = text[matchEnd] || '';
+  // Guard against matching integer part of a pt-BR decimal quantity/price (e.g. "LT 10,0000")
+  if (nextChar === ',' && /^\d+$/.test(rawCandidate)) {
+    return null;
+  }
+
+  const prefix = text.slice(Math.max(0, matchStart - 22), matchStart);
+  if (/(?:qtd|qtde|quant(?:idade)?|saldo|peso|vol(?:ume)?)\s*\.?\s*(?:do\s*)?$/i.test(prefix)) {
+    return null;
+  }
+
+  const candidate = rawCandidate.replace(/[.,;)\]]+$/, '').trim();
+  const upper = candidate.toUpperCase();
+
+  if (candidate.length < 2) return null;
+  if (LOTE_BLACKLIST.has(upper)) return null;
+  if (/^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}$/.test(candidate)) return null;
+  if (/^\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}$/.test(candidate)) return null;
+
+  return candidate.slice(0, FIELD_LIMITS.loteMax);
 }
 
 export function extractLoteFromText(text: string): string {
   const patterns = [
-    /(?:n[º°o.]?\s*do\s*lote|num\.?\s*lote|lote|lt\.?|lot\.?)\s*[:=\-#]?\s*([A-Za-z0-9][A-Za-z0-9._\-\/]{1,40})/i,
-    /\bL\s*[:=]\s*([A-Za-z0-9][A-Za-z0-9._\-\/]{1,40})/i,
+    // Require explicit separator after "lt" (e.g. "Lt:", "Lt.", "Lt-") so unit "LT" + quantity is never matched
+    /\b(?:n[º°o.]?\s*(?:do\s*)?lote|num(?:ero)?\.?\s*(?:do\s*)?lote|cod\.?\s*lote|lote(?:\s*\/\s*(?:partida|serie|fab\.?))?(?:\s+(?:n[º°o.]?|nr\.?|num\.?))?|lot\.?\s*[:=\-#]|partida|lt\s*[:=.\-#])\s*[:=\-#]?\s*([A-Za-z0-9][A-Za-z0-9._\-\/]{0,40})/gi,
+    /\bL\s*[:=]\s*([A-Za-z0-9][A-Za-z0-9._\-\/]{1,40})/gi,
   ];
 
   for (const regex of patterns) {
-    const match = text.match(regex);
-    if (match && match[1]) {
-      const candidate = match[1].replace(/[.,;)\]]+$/, '').trim();
-      const upper = candidate.toUpperCase();
-      if (
-        candidate.length >= 2 &&
-        !['VAL', 'VALIDADE', 'FAB', 'FABRICACAO', 'VENC', 'QTD', 'QTDE', 'UN', 'NAO', 'INF'].includes(
-          upper,
-        )
-      ) {
-        return candidate.slice(0, FIELD_LIMITS.loteMax);
-      }
+    for (const match of text.matchAll(regex)) {
+      if (!match[1] || match.index === undefined) continue;
+      const valid = validateLoteCandidate(
+        match[1],
+        text,
+        match.index,
+        match.index + match[0].length,
+      );
+      if (valid) return valid;
     }
   }
   return '';
@@ -97,7 +187,7 @@ export function extractLoteFromText(text: string): string {
 
 export function extractValidadeFromText(text: string): string {
   const patterns = [
-    /(?:data\s*(?:de\s*)?validade|dt\.?\s*val\.?|validade|vencimento|venc\.?|val\.?)\s*[:=\-]?\s*(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}|\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}|\d{1,2}[\/\-]\d{4})/i,
+    /\b(?:data\s*(?:de\s*)?validade|dt\.?\s*val(?:idade)?\.?|validade|vencimento|venc\.?|val\.?)\s*[:=\-]?\s*(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}|\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}|\d{1,2}[\/\-]\d{4})/i,
     /\bV\s*[:=]\s*(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}|\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}|\d{1,2}[\/\-]\d{4})/i,
   ];
 
@@ -142,14 +232,41 @@ function extractEmitente(lines: VisualLine[]): string | undefined {
   return undefined;
 }
 
+function assembleTokensText(tokens: PositionedToken[]): string {
+  const sortedTokens = [...tokens].sort((a, b) => a.x - b.x);
+  let assembled = '';
+  let prevRaw = '';
+  let prevEndX = -Infinity;
+
+  for (const t of sortedTokens) {
+    const piece = t.text.trim();
+    if (!piece) continue;
+    if (assembled) {
+      const gap = t.x - prevEndX;
+      const splitInsideWord =
+        !prevRaw.endsWith(' ') &&
+        !t.text.startsWith(' ') &&
+        gap >= -2 &&
+        gap <= 0.65;
+      if (!splitInsideWord) {
+        assembled += gap > 6 ? '  ' : ' ';
+      }
+    }
+    assembled += piece;
+    prevRaw = t.text;
+    const estWidth = t.width > 0 ? t.width : piece.length * 3.5;
+    prevEndX = t.x + estWidth;
+  }
+
+  return assembled.trim();
+}
+
 function groupPageTokensIntoLines(
   tokens: PositionedToken[],
   page: number,
 ): VisualLine[] {
-  const sorted = [...tokens].sort((a, b) => {
-    if (Math.abs(b.y - a.y) > 3.2) return b.y - a.y;
-    return a.x - b.x;
-  });
+  // Sort strictly by Y descending so line clustering is deterministic and transitive
+  const sorted = [...tokens].sort((a, b) => b.y - a.y || a.x - b.x);
 
   const lines: VisualLine[] = [];
   for (const tok of sorted) {
@@ -168,83 +285,129 @@ function groupPageTokensIntoLines(
 
   for (const line of lines) {
     line.tokens.sort((a, b) => a.x - b.x);
-    let assembled = '';
-    let prevEndX = -Infinity;
-    for (const t of line.tokens) {
-      const piece = t.text.trim();
-      if (!piece) continue;
-      if (assembled) {
-        const gap = t.x - prevEndX;
-        assembled += gap > 8 ? '  ' : ' ';
-      }
-      assembled += piece;
-      prevEndX = t.x + Math.max(t.width, piece.length * 3);
-    }
-    line.text = assembled.trim();
+    line.text = assembleTokensText(line.tokens);
   }
 
   return lines.filter((l) => l.text.length > 0);
 }
 
-function detectTableHeader(line: VisualLine): ColumnRanges | null {
-  const norm = normalizeLabel(line.text);
+function detectTableHeaderFromTokens(
+  tokens: PositionedToken[],
+  joinedText: string,
+): ColumnRanges | null {
+  const norm = normalizeLabel(joinedText);
   const hasDesc =
     norm.includes('DESCRICAO') ||
     norm.includes('PRODUTO / SERVICO') ||
-    norm.includes('PRODUTOS');
+    norm.includes('PRODUTO/SERVICO') ||
+    norm.includes('PRODUTOS') ||
+    norm.includes('DISCRIMINACAO');
   const hasUnitOrQty =
-    norm.includes('UN') ||
-    norm.includes('QUANT') ||
-    norm.includes('QTD') ||
-    norm.includes('CFOP') ||
-    norm.includes('NCM');
+    /\b(UN|UNID|UND|QUANT|QTD|QTDE|Q\.COM|CFOP|NCM)\b/.test(norm);
 
   if (!hasDesc || !hasUnitOrQty) return null;
-  if (norm.includes('DADOS DOS PRODUTOS')) return null;
+  if (norm.includes('DADOS DOS PRODUTOS') && !norm.includes('CFOP') && !norm.includes('QUANT')) {
+    return null;
+  }
 
-  let codigoMaxX: number | undefined;
-  let descricaoMinX = 40;
-  let descricaoMaxX = 280;
+  let codigoTok: PositionedToken | undefined;
+  let descTok: PositionedToken | undefined;
   let ncmMinX: number | undefined;
+  let cstMinX: number | undefined;
   let cfopMinX: number | undefined;
   let unidadeCenterX: number | undefined;
   let quantMinX: number | undefined;
   let quantMaxX: number | undefined;
+  let vUnitMinX: number | undefined;
   let loteCenterX: number | undefined;
   let validadeCenterX: number | undefined;
 
-  for (const tok of line.tokens) {
+  const sortedTokens = [...tokens].sort((a, b) => a.x - b.x);
+
+  for (const tok of sortedTokens) {
     const tNorm = normalizeLabel(tok.text);
     const center = tok.x + tok.width / 2;
 
-    if (/^(COD|CODIGO)/.test(tNorm) && codigoMaxX === undefined) {
-      codigoMaxX = tok.x + tok.width + 18;
-    } else if (tNorm.includes('DESCRIC') || tNorm === 'PRODUTO') {
-      descricaoMinX = Math.max(0, tok.x - 10);
-    } else if (tNorm.startsWith('NCM')) {
-      ncmMinX = tok.x - 6;
-      descricaoMaxX = Math.min(descricaoMaxX, tok.x - 4);
-    } else if (tNorm.includes('CFOP')) {
-      cfopMinX = tok.x - 6;
-    } else if (/^(UN|UNID|UND|U\.M\.?)$/.test(tNorm)) {
+    if (/^(COD|CODIGO|C\.?PROD|REF)/.test(tNorm) && !codigoTok && !descTok) {
+      codigoTok = tok;
+    } else if (
+      (tNorm.includes('DESCRIC') ||
+        tNorm.includes('DISCRIMINAC') ||
+        tNorm.includes('PRODUTO / SERVIC') ||
+        tNorm.includes('PRODUTO/SERVIC')) &&
+      !descTok
+    ) {
+      descTok = tok;
+    } else if (/^(NCM|CLASS\.?\s*FISC)/.test(tNorm) && ncmMinX === undefined) {
+      ncmMinX = tok.x - 4;
+    } else if (/^(O\/CST|CST|CSOSN|ORIG)/.test(tNorm) && cstMinX === undefined) {
+      cstMinX = tok.x - 4;
+    } else if (tNorm.includes('CFOP') && cfopMinX === undefined) {
+      cfopMinX = tok.x - 4;
+    } else if (/^(UN|UNID|UND|U\.M\.?|UN\.?COM)$/.test(tNorm) && unidadeCenterX === undefined) {
       unidadeCenterX = center;
-    } else if (/^(QUANT|QTD|QTDE|Q\.?COM)/.test(tNorm)) {
-      quantMinX = tok.x - 12;
-      quantMaxX = tok.x + tok.width + 24;
-    } else if (/^(LOTE|LT)$/.test(tNorm)) {
+    } else if (
+      /^(QUANT|QTD|QTDE|Q\.?COM|QUANTIDADE)/.test(tNorm) &&
+      quantMinX === undefined
+    ) {
+      quantMinX = tok.x - 14;
+      quantMaxX = tok.x + tok.width + 28;
+    } else if (
+      /^(V\.?\s*UNIT|VL\.?\s*UNIT|VALOR\s*UNIT)/.test(tNorm) &&
+      vUnitMinX === undefined
+    ) {
+      vUnitMinX = tok.x - 8;
+    } else if (
+      /^(LOTE|LT|N\.?\s*LOTE|NUM\.?\s*LOTE|LOTE\/)/.test(tNorm) &&
+      loteCenterX === undefined
+    ) {
       loteCenterX = center;
-    } else if (/^(VAL|VALID|VALIDADE|VENC)/.test(tNorm)) {
+    } else if (/^(VAL|VALID|VALIDADE|DT\.?\s*VAL|VENC)/.test(tNorm) && validadeCenterX === undefined) {
       validadeCenterX = center;
     }
   }
 
-  if (ncmMinX && ncmMinX > descricaoMinX) {
-    descricaoMaxX = ncmMinX - 2;
-  } else if (cfopMinX && cfopMinX > descricaoMinX) {
-    descricaoMaxX = cfopMinX - 2;
-  } else if (unidadeCenterX && unidadeCenterX > descricaoMinX) {
-    descricaoMaxX = unidadeCenterX - 10;
+  if (!descTok) {
+    descTok = sortedTokens.find((tok) => {
+      const tNorm = normalizeLabel(tok.text);
+      return (
+        (tNorm === 'PRODUTO' || tNorm === 'PRODUTOS') &&
+        (!codigoTok || tok.x > codigoTok.x + 25)
+      );
+    });
   }
+
+  let codigoMaxX: number | undefined;
+  let descricaoMinX = 20;
+
+  if (codigoTok) {
+    const codeEnd = codigoTok.x + Math.max(codigoTok.width, 18);
+    codigoMaxX = descTok
+      ? Math.min(descTok.x - 2, codeEnd + 18)
+      : codeEnd + 18;
+    // Zero dead-zone between Código and Descrição even when header text is centered
+    descricaoMinX = codigoMaxX;
+  } else if (descTok) {
+    // Without a left Code header, centered "DESCRIÇÃO" headers sit far right of left-aligned rows
+    descricaoMinX = Math.max(0, Math.min(descTok.x - 10, 45));
+  }
+
+  if (quantMaxX !== undefined && vUnitMinX !== undefined && vUnitMinX > (quantMinX ?? 0)) {
+    quantMaxX = Math.max(quantMaxX, vUnitMinX - 2);
+  }
+
+  const rightBoundaries = [
+    ncmMinX,
+    cstMinX,
+    cfopMinX,
+    unidadeCenterX !== undefined ? unidadeCenterX - 10 : undefined,
+    quantMinX,
+    loteCenterX !== undefined ? loteCenterX - 20 : undefined,
+    validadeCenterX !== undefined ? validadeCenterX - 20 : undefined,
+  ].filter((x): x is number => x !== undefined && x > descricaoMinX + 20);
+
+  const descricaoMaxX =
+    rightBoundaries.length > 0 ? Math.min(...rightBoundaries) - 2 : 280;
 
   return {
     codigoMaxX,
@@ -258,6 +421,10 @@ function detectTableHeader(line: VisualLine): ColumnRanges | null {
     loteCenterX,
     validadeCenterX,
   };
+}
+
+function detectTableHeader(line: VisualLine): ColumnRanges | null {
+  return detectTableHeaderFromTokens(line.tokens, line.text);
 }
 
 function isTableStopLine(text: string): boolean {
@@ -286,6 +453,112 @@ interface ParsedMainLine {
   dataValidade: string;
 }
 
+function splitCodeAndDescription(
+  leftChunk: string,
+  line: VisualLine,
+  cols: ColumnRanges,
+): { codigo?: string; desc: string } {
+  // Clean any residual trailing NCM (8 digits) + CEST (7 digits) + CST (2-4 digits or 0/00)
+  // that preceded CFOP when the optional groups were skipped.
+  let cleanLeft = leftChunk
+    .replace(/\s+\d{4}\.?\d{2}\.?\d{2}(?:\s+\d{2}\.?\d{3}\.?\d{2})?(?:\s+(?:\d[\/\-])?\d{2,4})?$/, '')
+    .replace(/\s{2,}(?:\d[\/\-])?\d{2,4}$/, '')
+    .trim();
+
+  // 1) Prefer exact X-coordinate boundary when table header defined a Code column
+  if (cols.codigoMaxX !== undefined) {
+    const preTaxLimit =
+      Math.min(
+        cols.ncmMinX ?? Infinity,
+        cols.cfopMinX ?? Infinity,
+        cols.descricaoMaxX,
+      ) + 6;
+
+    const codeTokens: PositionedToken[] = [];
+    const descTokens: PositionedToken[] = [];
+
+    for (const tok of line.tokens) {
+      if (tok.x >= preTaxLimit) break;
+      const piece = tok.text.trim();
+      if (!piece) continue;
+      if (tok.x < cols.codigoMaxX) {
+        codeTokens.push(tok);
+      } else {
+        descTokens.push(tok);
+      }
+    }
+
+    const tokenDesc = assembleTokensText(descTokens)
+      .replace(/\s+\d{4}\.?\d{2}\.?\d{2}(?:\s+\d{2}\.?\d{3}\.?\d{2})?(?:\s+(?:\d[\/\-])?\d{2,4})?$/, '')
+      .replace(/\s{2,}(?:\d[\/\-])?\d{2,4}$/, '')
+      .trim();
+    const tokenCode = assembleTokensText(codeTokens).trim();
+
+    if (tokenDesc.length >= 2 && (!tokenCode || tokenCode.length <= 28)) {
+      return {
+        codigo: tokenCode || undefined,
+        desc: tokenDesc,
+      };
+    }
+  }
+
+  // 2) Fallback: column-gap or strict code-token heuristics on cleanLeft
+  const colGapMatch = cleanLeft.match(/^([A-Za-z0-9._\-\/]{1,24})\s{2,}(.{3,})$/);
+  if (colGapMatch) {
+    return {
+      codigo: colGapMatch[1],
+      desc: colGapMatch[2],
+    };
+  }
+
+  const singleSpaceMatch = cleanLeft.match(/^([A-Za-z0-9._\-\/]{2,24})\s+(.{3,})$/);
+  if (singleSpaceMatch) {
+    const candidate = singleSpaceMatch[1];
+    const isLikelyMeasure =
+      /^\d+(?:[.,]\d+)?(?:ML|L|LT|G|KG|MG|UN|M|CM|MM|PCT|CX|SC)$/i.test(candidate);
+    const isNpkFormula = /^\d{1,2}-\d{1,2}-\d{1,2}$/.test(candidate);
+    const startsInDescColumn =
+      cols.codigoMaxX !== undefined &&
+      line.tokens[0] !== undefined &&
+      line.tokens[0].x >= cols.codigoMaxX;
+
+    if (/\d/.test(candidate) && !isLikelyMeasure && !isNpkFormula && !startsInDescColumn) {
+      return {
+        codigo: candidate,
+        desc: singleSpaceMatch[2],
+      };
+    }
+  }
+
+  return { codigo: undefined, desc: cleanLeft };
+}
+
+function extractColumnTokens(line: VisualLine, cols: ColumnRanges): {
+  loteCol: string;
+  valCol: string;
+} {
+  let loteCol = '';
+  let valCol = '';
+  for (const tok of line.tokens) {
+    const piece = tok.text.trim();
+    if (!piece) continue;
+    const center = tok.x + tok.width / 2;
+    if (cols.loteCenterX !== undefined && Math.abs(center - cols.loteCenterX) <= 35) {
+      const upper = piece.toUpperCase();
+      if (!LOTE_BLACKLIST.has(upper) && piece.length >= 2) {
+        loteCol = piece.slice(0, FIELD_LIMITS.loteMax);
+      }
+    } else if (
+      cols.validadeCenterX !== undefined &&
+      Math.abs(center - cols.validadeCenterX) <= 35
+    ) {
+      const iso = parseDateToISO(piece);
+      if (iso) valCol = iso;
+    }
+  }
+  return { loteCol, valCol };
+}
+
 function tryParseDanfeMainLine(
   line: VisualLine,
   cols: ColumnRanges,
@@ -294,10 +567,10 @@ function tryParseDanfeMainLine(
   if (!text || isTableStopLine(text)) return null;
 
   // Strategy 1: Standard DANFE structural pattern around CFOP + UN + QUANT
-  // Supports NCM with/without dots (19019090 or 1901.90.90), CFOP (5102 or 5.102),
-  // accented/alphanumeric units (UN, CX, PÇ, M2) and pt-BR quantities (1.200,0000).
+  // Valid Brazilian CFOPs start with 1,2,3,5,6,7 and never have 0 as 2nd digit (prevents matching years like 2025 or 1000).
+  // Supports optional NCM (8 digits), CEST (7 digits), and CST/CSOSN (2-4 digits or 0/00).
   const cfopRegex = new RegExp(
-    `^(.*?)\\s+(?:\\d{4}\\.?\\d{2}\\.?\\d{2}\\s+)?(?:\\d{3,4}\\s+)?([123567]\\.?\\d{3})\\s+([A-Za-zÀ-ÿ0-9]{1,6})\\.?\\s+(${NUM_TOKEN_PATTERN})\\s+${NUM_TOKEN_PATTERN}(?:\\s+${NUM_TOKEN_PATTERN})?`,
+    `^(.*?)\\s+(?:\\d{4}\\.?\\d{2}\\.?\\d{2}\\s+)?(?:\\d{2}\\.?\\d{3}\\.?\\d{2}\\s+)?(?:(?:\\d[\\/\\-])?\\d{2,4}\\s+)?([123567]\\.?[1-9]\\d{2})\\s+([A-Za-zÀ-ÿ0-9]{1,6})\\.?\\s+(${NUM_TOKEN_PATTERN})\\s+${NUM_TOKEN_PATTERN}(?:\\s+${NUM_TOKEN_PATTERN})?(.*)$`,
   );
   const cfopMatch = text.match(cfopRegex);
 
@@ -305,17 +578,15 @@ function tryParseDanfeMainLine(
     const leftChunk = cfopMatch[1].trim();
     const rawUnit = cfopMatch[3].trim().toUpperCase();
     const rawQty = parsePtBrNumber(cfopMatch[4]);
+    const rightTail = (cfopMatch[5] || '').trim();
 
-    let codigo: string | undefined;
-    let desc = leftChunk;
-    const codeMatch = leftChunk.match(/^([A-Za-z0-9._\-\/]{2,24})\s+(.{3,})$/);
-    if (codeMatch && /\d/.test(codeMatch[1])) {
-      codigo = codeMatch[1];
-      desc = codeMatch[2];
-    }
+    const { codigo, desc } = splitCodeAndDescription(leftChunk, line, cols);
+    const { loteCol, valCol } = extractColumnTokens(line, cols);
 
-    const lote = extractLoteFromText(text);
-    const dataValidade = extractValidadeFromText(text);
+    // Search Lote & Validade only in description + rightTail (never inside CFOP + UN + QTD)
+    const searchableForBatch = `${desc} ${rightTail}`.trim();
+    const lote = loteCol || extractLoteFromText(searchableForBatch);
+    const dataValidade = valCol || extractValidadeFromText(searchableForBatch);
 
     return {
       codigo,
@@ -360,7 +631,10 @@ function tryParseDanfeMainLine(
           qtyCandidate = parsed;
         }
       } else if (cols.loteCenterX !== undefined && Math.abs(center - cols.loteCenterX) <= 35) {
-        loteCandidate = piece;
+        const upper = piece.toUpperCase();
+        if (!LOTE_BLACKLIST.has(upper) && piece.length >= 2) {
+          loteCandidate = piece.slice(0, FIELD_LIMITS.loteMax);
+        }
       } else if (
         cols.validadeCenterX !== undefined &&
         Math.abs(center - cols.validadeCenterX) <= 35
@@ -370,15 +644,16 @@ function tryParseDanfeMainLine(
       }
     }
 
-    const joinedDesc = cleanProductDescription(descParts.join(' '));
+    const rawDesc = descParts.join(' ');
+    const joinedDesc = cleanProductDescription(rawDesc);
     if (joinedDesc && (unitCandidate || qtyCandidate !== null)) {
       return {
         codigo: codeParts.join(' ').trim() || undefined,
         descricao: joinedDesc,
         unidade: (unitCandidate || 'UN').slice(0, FIELD_LIMITS.unidadeMax),
         saldoAtual: qtyCandidate,
-        lote: loteCandidate || extractLoteFromText(text),
-        dataValidade: valCandidate || extractValidadeFromText(text),
+        lote: loteCandidate || extractLoteFromText(rawDesc),
+        dataValidade: valCandidate || extractValidadeFromText(rawDesc),
       };
     }
   }
@@ -386,15 +661,17 @@ function tryParseDanfeMainLine(
   return null;
 }
 
+const METADATA_ONLY_LINE_REGEX =
+  /^(?:n[º°o.]?\s*(?:do\s*)?lote|num(?:ero)?\.?\s*(?:do\s*)?lote|cod\.?\s*lote|lote|lt[:=.\-]|lot\.|val\b|validade|venc|fab\b|fabricac|dt\.?\s*(?:fab|val)|data\s*(?:de\s*)?(?:fab|val)|fci\b|rastro\b|inf\.?\s*adic|dados\s*adic|obs\.?:|observac|cprodanvisa|anvisa|reg\.?\s*(?:ms|mapa|anvisa)|ean\b|gtin\b|cest\b|ncm\b|pedido\b|o\.?c\.?\b|ordem\s*de\s*compra|qtd\.?\s*lote|qtde\.?\s*lote|[LFV]\s*[:=])/i;
+
 function isContinuationDescriptionLine(line: VisualLine, cols: ColumnRanges): boolean {
   const norm = normalizeLabel(line.text);
   if (!norm || isTableStopLine(line.text)) return false;
   if (norm.startsWith('DADOS DOS PRODUTOS') || detectTableHeader(line)) return false;
-  if (/^(?:lote|lt\.?|val|validade|venc|fab|fci|rastro|inf\.?\s*adic)/i.test(line.text)) {
+  if (METADATA_ONLY_LINE_REGEX.test(line.text.trim())) {
     return false;
   }
 
-  // Mostly positioned within the description column and contains letters
   const firstTok = line.tokens[0];
   if (!firstTok) return false;
   return (
@@ -403,6 +680,28 @@ function isContinuationDescriptionLine(line: VisualLine, cols: ColumnRanges): bo
     /[A-Za-zÀ-ÿ]{3,}/.test(line.text) &&
     line.tokens.every((t) => t.x <= cols.descricaoMaxX + 25)
   );
+}
+
+function isPreLineDescriptionPrefix(
+  line: VisualLine,
+  nextLine: VisualLine | undefined,
+  cols: ColumnRanges,
+): boolean {
+  if (!nextLine || line.page !== nextLine.page) return false;
+  const norm = normalizeLabel(line.text);
+  if (!norm || isTableStopLine(line.text)) return false;
+  if (METADATA_ONLY_LINE_REGEX.test(line.text.trim())) return false;
+  if (!/[A-Za-zÀ-ÿ]{3,}/.test(line.text)) return false;
+
+  const firstTok = line.tokens[0];
+  if (!firstTok) return false;
+  const hasCodeColToken = cols.codigoMaxX !== undefined && firstTok.x < cols.codigoMaxX;
+  if (!hasCodeColToken) return false;
+
+  // Must stay strictly left of tax/qty columns, and nextLine must parse as a main line without its own code
+  if (!line.tokens.every((t) => t.x <= cols.descricaoMaxX + 20)) return false;
+  const nextParsed = tryParseDanfeMainLine(nextLine, cols);
+  return Boolean(nextParsed && !nextParsed.codigo);
 }
 
 export async function extractProductsFromNfPdf(
@@ -468,11 +767,32 @@ export async function extractProductsFromNfPdf(
 
   for (let i = 0; i < allLines.length; i += 1) {
     const line = allLines[i];
-    const headerCols = detectTableHeader(line);
+    let headerCols = detectTableHeader(line);
+    let consumedExtraHeaderLine = false;
+
+    // Handle 2-line wrapped DANFE headers (e.g. "DESCRIÇÃO" on line i, "CFOP UN QUANT" on line i+1)
+    if (!headerCols && i + 1 < allLines.length) {
+      const nextLine = allLines[i + 1];
+      if (
+        nextLine.page === line.page &&
+        line.y - nextLine.y > 0 &&
+        line.y - nextLine.y <= 18
+      ) {
+        const combinedTokens = [...line.tokens, ...nextLine.tokens];
+        const combinedText = `${line.text} ${nextLine.text}`;
+        const twoLineCols = detectTableHeaderFromTokens(combinedTokens, combinedText);
+        if (twoLineCols && !tryParseDanfeMainLine(nextLine, twoLineCols)) {
+          headerCols = twoLineCols;
+          consumedExtraHeaderLine = true;
+        }
+      }
+    }
+
     if (headerCols) {
       flushCurrentProduct();
       activeCols = headerCols;
       lastCols = headerCols;
+      if (consumedExtraHeaderLine) i += 1;
       continue;
     }
 
@@ -508,6 +828,36 @@ export async function extractProductsFromNfPdf(
 
     if (!activeCols) continue;
 
+    // Handle 2-line product row where Line i has Código + Desc (part 1) and Line i+1 has Desc (part 2) + CFOP/UN/QTD
+    if (
+      !tryParseDanfeMainLine(line, activeCols) &&
+      isPreLineDescriptionPrefix(line, allLines[i + 1], activeCols)
+    ) {
+      const nextLine = allLines[i + 1];
+      const nextParsed = tryParseDanfeMainLine(nextLine, activeCols);
+      if (nextParsed) {
+        const prefixSplit = splitCodeAndDescription(line.text, line, activeCols);
+        const mergedDesc = cleanProductDescription(
+          `${prefixSplit.desc} ${nextParsed.descricao}`.trim(),
+        );
+        const prefixLote = extractLoteFromText(line.text);
+        const prefixVal = extractValidadeFromText(line.text);
+        flushCurrentProduct();
+        currentProduct = {
+          id: `nf_item_${products.length + 1}`,
+          codigo: prefixSplit.codigo || nextParsed.codigo,
+          descricao: mergedDesc || nextParsed.descricao,
+          unidade: nextParsed.unidade,
+          lote: nextParsed.lote || prefixLote,
+          dataValidade: nextParsed.dataValidade || prefixVal,
+          saldoAtual: nextParsed.saldoAtual,
+          confidence: 'parcial',
+        };
+        i += 1;
+        continue;
+      }
+    }
+
     const parsedMain = tryParseDanfeMainLine(line, activeCols);
     if (parsedMain) {
       flushCurrentProduct();
@@ -535,7 +885,10 @@ export async function extractProductsFromNfPdf(
       }
       if (isContinuationDescriptionLine(line, activeCols)) {
         const extra = cleanProductDescription(line.text);
-        if (extra && currentProduct.descricao.length + extra.length + 1 <= FIELD_LIMITS.descricaoMax) {
+        if (
+          extra &&
+          currentProduct.descricao.length + extra.length + 1 <= FIELD_LIMITS.descricaoMax
+        ) {
           currentProduct.descricao = `${currentProduct.descricao} ${extra}`.trim();
         }
       }
@@ -563,15 +916,20 @@ export async function extractProductsFromNfPdf(
     for (const line of allLines) {
       if (isTableStopLine(line.text)) break;
       const fallbackMatch = line.text.match(
-        /^(.{4,90}?)\s+(UN|UND|CX|KG|G|L|LT|ML|PCT|PC|FD|SC|FR|GL|BD|PT)\s+(\d+(?:[.,]\d+)?)\b/i,
+        /^(.{4,90}?)\s+(UN|UND|CX|KG|G|L|LT|ML|PCT|PC|FD|SC|FR|GL|BD|PT)\s+(\d+(?:[.,]\d+)?)\b(.*)$/i,
       );
       if (fallbackMatch) {
-        const desc = cleanProductDescription(fallbackMatch[1]);
+        const rawLeft = fallbackMatch[1]
+          .replace(/\s+\d{4}\.?\d{2}\.?\d{2}(?:\s+\d{2}\.?\d{3}\.?\d{2})?(?:\s+(?:\d[\/\-])?\d{2,4})?(?:\s+[123567]\.?[1-9]\d{2})?$/, '')
+          .trim();
+        const desc = cleanProductDescription(rawLeft);
         const unit = fallbackMatch[2].toUpperCase();
         const qty = parsePtBrNumber(fallbackMatch[3]);
+        const rightTail = (fallbackMatch[4] || '').trim();
         if (desc.length >= 3 && Number.isFinite(qty) && qty > 0) {
-          const lote = extractLoteFromText(line.text);
-          const dataValidade = extractValidadeFromText(line.text);
+          const searchable = `${rawLeft} ${rightTail}`.trim();
+          const lote = extractLoteFromText(searchable);
+          const dataValidade = extractValidadeFromText(searchable);
           products.push({
             id: `nf_item_${products.length + 1}`,
             descricao: desc,

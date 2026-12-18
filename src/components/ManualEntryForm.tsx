@@ -43,6 +43,7 @@ interface ManualEntryFormProps {
   activePlanilha: TipoPlanilha;
   editingItem?: ExpiredItem | null;
   knownLocations: string[];
+  knownSuppliers?: string[];
   canManageStatus?: boolean;
   currentUid?: string;
   currentUserLabel?: string;
@@ -57,6 +58,8 @@ interface NfBatchRow {
   id: string;
   selected: boolean;
   descricao: string;
+  marca: string;
+  fornecedor: string;
   unidade: string;
   lote: string;
   dataValidade: string;
@@ -68,6 +71,8 @@ interface NfBatchRow {
 
 const EMPTY_FORM: ExpiredItemInput = {
   descricao: '',
+  marca: '',
+  fornecedor: '',
   unidade: '',
   lote: '',
   dataValidade: '',
@@ -82,6 +87,7 @@ export function ManualEntryForm({
   activePlanilha,
   editingItem,
   knownLocations,
+  knownSuppliers = [],
   canManageStatus = true,
   currentUid = '',
   currentUserLabel = 'Operador',
@@ -95,7 +101,8 @@ export function ManualEntryForm({
     ? normalizeTipoPlanilha(editingItem.tipoPlanilha)
     : activePlanilha;
   const planilhaLabel = TIPO_PLANILHA_LABELS[effectivePlanilha];
-  const validadeRequired = effectivePlanilha === 'vencidos';
+  const validadeRequired =
+    effectivePlanilha === 'vencidos' || effectivePlanilha === 'vencidos_kasinq';
   const isAvariados = effectivePlanilha === 'avariados';
   const [form, setForm] = useState<ExpiredItemInput>(EMPTY_FORM);
   const [saldoText, setSaldoText] = useState<string>('');
@@ -123,6 +130,8 @@ export function ManualEntryForm({
     if (editingItem) {
       setForm({
         descricao: editingItem.descricao,
+        marca: editingItem.marca || '',
+        fornecedor: editingItem.fornecedor || '',
         unidade: editingItem.unidade,
         lote: editingItem.lote,
         dataValidade: editingItem.dataValidade,
@@ -192,11 +201,12 @@ export function ManualEntryForm({
     }
   }
 
-  function applyNfProduct(product: ExtractedNfProduct, nfNumero?: string) {
+  function applyNfProduct(product: ExtractedNfProduct, nfNumero?: string, emitente?: string) {
     setSelectedNfProductId(product.id);
     setForm((prev) => ({
       ...prev,
       descricao: product.descricao,
+      fornecedor: emitente ? emitente.slice(0, FIELD_LIMITS.fornecedorMax) : prev.fornecedor,
       unidade: product.unidade,
       lote: product.lote,
       dataValidade: product.dataValidade,
@@ -215,10 +225,13 @@ export function ManualEntryForm({
 
   function buildBatchRows(result: NfPdfExtractionResult): NfBatchRow[] {
     const defaultObs = result.nfNumero ? `NF ${result.nfNumero}` : '';
+    const defaultFornecedor = (result.emitente || '').slice(0, FIELD_LIMITS.fornecedorMax);
     return result.products.map((p) => ({
       id: p.id,
       selected: true,
       descricao: p.descricao,
+      marca: '',
+      fornecedor: defaultFornecedor,
       unidade: p.unidade,
       lote: p.lote,
       dataValidade: p.dataValidade,
@@ -300,6 +313,8 @@ export function ManualEntryForm({
         row.saldoText.trim() === '' ? Number.NaN : Number(row.saldoText.replace(',', '.'));
       const candidate: ExpiredItemInput = {
         descricao: row.descricao,
+        marca: row.marca,
+        fornecedor: row.fornecedor,
         unidade: row.unidade,
         lote: row.lote,
         dataValidade: row.dataValidade,
@@ -386,7 +401,7 @@ export function ManualEntryForm({
       setNfResult(result);
       setRegisteredNfIds(new Set());
       setNfBatchRows(buildBatchRows(result));
-      applyNfProduct(result.products[0], result.nfNumero);
+      applyNfProduct(result.products[0], result.nfNumero, result.emitente);
       if (result.products.length > 1 && onSubmitBatch) {
         setNfMode('batch');
       } else {
@@ -685,7 +700,7 @@ export function ManualEntryForm({
                         <button
                           key={prod.id}
                           type="button"
-                          onClick={() => applyNfProduct(prod, nfResult.nfNumero)}
+                          onClick={() => applyNfProduct(prod, nfResult.nfNumero, nfResult.emitente)}
                           className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                             isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
                           }`}
@@ -793,7 +808,9 @@ export function ManualEntryForm({
                               className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
                             />
                           </th>
-                          <th className="py-2 px-2 min-w-[210px]">Descrição do Produto *</th>
+                          <th className="py-2 px-2 min-w-[200px]">Descrição do Produto *</th>
+                          <th className="py-2 px-2 w-28">Marca</th>
+                          <th className="py-2 px-2 w-36">Fornecedor</th>
                           <th className="py-2 px-2 w-20">Unid. *</th>
                           <th className="py-2 px-2 w-32">Lote *</th>
                           <th className="py-2 px-2 w-36">
@@ -842,6 +859,33 @@ export function ManualEntryForm({
                                   className={`w-full px-2 py-1 text-xs text-slate-900 bg-white border rounded focus:outline-none focus:ring-1 focus:ring-blue-600 disabled:bg-transparent disabled:border-transparent ${
                                     row.errors.descricao ? 'border-red-500' : 'border-slate-300'
                                   }`}
+                                />
+                              </td>
+                              <td className="py-2 px-2 align-middle">
+                                <input
+                                  type="text"
+                                  disabled={isDone}
+                                  maxLength={FIELD_LIMITS.marcaMax}
+                                  value={row.marca}
+                                  onChange={(e) =>
+                                    updateBatchRow(row.id, { marca: e.target.value })
+                                  }
+                                  placeholder="Opcional"
+                                  className="w-full px-2 py-1 text-xs text-slate-900 bg-white border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-600 disabled:bg-transparent disabled:border-transparent"
+                                />
+                              </td>
+                              <td className="py-2 px-2 align-middle">
+                                <input
+                                  type="text"
+                                  disabled={isDone}
+                                  list="fornecedores-conhecidos"
+                                  maxLength={FIELD_LIMITS.fornecedorMax}
+                                  value={row.fornecedor}
+                                  onChange={(e) =>
+                                    updateBatchRow(row.id, { fornecedor: e.target.value })
+                                  }
+                                  placeholder="Opcional"
+                                  className="w-full px-2 py-1 text-xs text-slate-900 bg-white border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-600 disabled:bg-transparent disabled:border-transparent"
                                 />
                               </td>
                               <td className="py-2 px-2 align-middle">
@@ -949,9 +993,15 @@ export function ManualEntryForm({
                                           confidence: 'alta',
                                         },
                                         nfResult.nfNumero,
+                                        nfResult.emitente,
                                       );
-                                      if (row.ruaPalete) {
-                                        setForm((prev) => ({ ...prev, ruaPalete: row.ruaPalete }));
+                                      if (row.marca || row.fornecedor || row.ruaPalete) {
+                                        setForm((prev) => ({
+                                          ...prev,
+                                          marca: row.marca,
+                                          fornecedor: row.fornecedor || prev.fornecedor,
+                                          ruaPalete: row.ruaPalete || prev.ruaPalete,
+                                        }));
                                       }
                                       setNfMode('single');
                                     }}
@@ -1000,7 +1050,7 @@ export function ManualEntryForm({
       {!isMultiItemBatchMode && (
         <>
           <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
-        <div className="md:col-span-8 space-y-1.5">
+        <div className="md:col-span-6 space-y-1.5">
           <label htmlFor="campo-descricao" className="block text-xs font-semibold text-slate-700">
             Descrição do Produto <span className="text-red-600">*</span>
           </label>
@@ -1018,7 +1068,44 @@ export function ManualEntryForm({
           {errors.descricao && <p className="text-xs text-red-600">{errors.descricao}</p>}
         </div>
 
-        <div className="md:col-span-4 space-y-1.5">
+        <div className="md:col-span-3 space-y-1.5">
+          <label htmlFor="campo-marca" className="block text-xs font-semibold text-slate-700">
+            Marca <span className="font-normal text-slate-400">(opcional)</span>
+          </label>
+          <input
+            id="campo-marca"
+            type="text"
+            maxLength={FIELD_LIMITS.marcaMax}
+            value={form.marca || ''}
+            onChange={(e) => handleFieldChange('marca', e.target.value)}
+            placeholder="Ex.: Nestlé"
+            className={`w-full px-3.5 py-2 text-sm text-slate-900 bg-white border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700 ${
+              errors.marca ? 'border-red-500' : 'border-slate-300'
+            }`}
+          />
+          {errors.marca && <p className="text-xs text-red-600">{errors.marca}</p>}
+        </div>
+
+        <div className="md:col-span-3 space-y-1.5">
+          <label htmlFor="campo-fornecedor" className="block text-xs font-semibold text-slate-700">
+            Fornecedor <span className="font-normal text-slate-400">(opcional)</span>
+          </label>
+          <input
+            id="campo-fornecedor"
+            type="text"
+            list="fornecedores-conhecidos"
+            maxLength={FIELD_LIMITS.fornecedorMax}
+            value={form.fornecedor || ''}
+            onChange={(e) => handleFieldChange('fornecedor', e.target.value)}
+            placeholder="Ex.: Distribuidora Brasil"
+            className={`w-full px-3.5 py-2 text-sm text-slate-900 bg-white border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700 ${
+              errors.fornecedor ? 'border-red-500' : 'border-slate-300'
+            }`}
+          />
+          {errors.fornecedor && <p className="text-xs text-red-600">{errors.fornecedor}</p>}
+        </div>
+
+        <div className="md:col-span-3 space-y-1.5">
           <label htmlFor="campo-unidade" className="block text-xs font-semibold text-slate-700">
             Unidade <span className="text-red-600">*</span>
           </label>
@@ -1037,7 +1124,7 @@ export function ManualEntryForm({
           {errors.unidade && <p className="text-xs text-red-600">{errors.unidade}</p>}
         </div>
 
-        <div className="md:col-span-4 space-y-1.5">
+        <div className="md:col-span-3 space-y-1.5">
           <label htmlFor="campo-lote" className="block text-xs font-semibold text-slate-700">
             Lote <span className="text-red-600">*</span>
           </label>
@@ -1055,7 +1142,7 @@ export function ManualEntryForm({
           {errors.lote && <p className="text-xs text-red-600">{errors.lote}</p>}
         </div>
 
-        <div className="md:col-span-4 space-y-1.5">
+        <div className="md:col-span-3 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="campo-validade" className="block text-xs font-semibold text-slate-700">
               Data de Validade{' '}
@@ -1091,7 +1178,7 @@ export function ManualEntryForm({
           {errors.dataValidade && <p className="text-xs text-red-600">{errors.dataValidade}</p>}
         </div>
 
-        <div className="md:col-span-4 space-y-1.5">
+        <div className="md:col-span-3 space-y-1.5">
           <label htmlFor="campo-saldo" className="block text-xs font-semibold text-slate-700">
             Saldo Atual <span className="text-red-600">*</span>
           </label>
@@ -1307,6 +1394,11 @@ export function ManualEntryForm({
       <datalist id="ruas-paletes-conhecidos">
         {knownLocations.map((loc) => (
           <option key={loc} value={loc} />
+        ))}
+      </datalist>
+      <datalist id="fornecedores-conhecidos">
+        {knownSuppliers.map((sup) => (
+          <option key={sup} value={sup} />
         ))}
       </datalist>
     </form>

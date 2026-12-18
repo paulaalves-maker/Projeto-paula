@@ -230,6 +230,8 @@ export function SelectedItemsReportModal({
                   <tr className="font-semibold text-slate-700">
                     <th className="py-2 px-3 w-10 text-center">#</th>
                     <th className="py-2 px-3">Descrição do Produto</th>
+                    <th className="py-2 px-3">Marca</th>
+                    <th className="py-2 px-3">Fornecedor</th>
                     <th className="py-2 px-3">Unidade</th>
                     <th className="py-2 px-3">Lote</th>
                     <th className="py-2 px-3">Validade</th>
@@ -254,6 +256,12 @@ export function SelectedItemsReportModal({
                               {item.observacoes}
                             </div>
                           )}
+                        </td>
+                        <td className="py-2 px-3 text-slate-700">
+                          {item.marca || '—'}
+                        </td>
+                        <td className="py-2 px-3 text-slate-700">
+                          {item.fornecedor || '—'}
                         </td>
                         <td className="py-2 px-3 font-mono text-slate-700">
                           {item.unidade || '—'}
@@ -292,7 +300,7 @@ export function SelectedItemsReportModal({
                 </tbody>
                 <tfoot className="bg-slate-50 border-t border-slate-200 font-semibold text-slate-900">
                   <tr>
-                    <td colSpan={5} className="py-2.5 px-3 text-right">
+                    <td colSpan={7} className="py-2.5 px-3 text-right">
                       Total ({items.length} {items.length === 1 ? 'item' : 'itens'}):
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">

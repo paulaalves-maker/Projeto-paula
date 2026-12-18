@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   Camera,
@@ -107,6 +107,7 @@ export function ExitsHistoryView({
   const planilhaLabel = TIPO_PLANILHA_LABELS[activePlanilha];
   const [searchTerm, setSearchTerm] = useState('');
   const [motivoFilter, setMotivoFilter] = useState<'todos' | MotivoSaida>('todos');
+  const [fornecedorFilter, setFornecedorFilter] = useState<'todos' | '__sem_fornecedor__' | string>('todos');
   const [collectionFilter, setCollectionFilter] = useState<'todos' | StatusRecolhimento>('todos');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -124,15 +125,37 @@ export function ExitsHistoryView({
   const [busyBulk, setBusyBulk] = useState(false);
   const [pickingModalOpen, setPickingModalOpen] = useState(false);
 
+  useEffect(() => {
+    setFornecedorFilter('todos');
+  }, [activePlanilha]);
+
   const datePresets = getDatePresets();
   const hasDateFilter = Boolean(dateFrom || dateTo);
   const hasAnyFilter = Boolean(
-    searchTerm.trim() || motivoFilter !== 'todos' || collectionFilter !== 'todos' || hasDateFilter,
+    searchTerm.trim() ||
+      motivoFilter !== 'todos' ||
+      fornecedorFilter !== 'todos' ||
+      collectionFilter !== 'todos' ||
+      hasDateFilter,
   );
 
   const isTodayActive = dateFrom === datePresets.today && dateTo === datePresets.today;
   const isLast7Active = dateFrom === datePresets.sevenDaysAgo && dateTo === datePresets.today;
   const isMonthActive = dateFrom === datePresets.monthStart && dateTo === datePresets.today;
+
+  const availableSuppliers = useMemo(() => {
+    const set = new Set<string>();
+    let hasWithout = false;
+    for (const ex of exits) {
+      const sup = (ex.fornecedor || '').trim();
+      if (sup) set.add(sup);
+      else hasWithout = true;
+    }
+    return {
+      list: Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+      hasWithout,
+    };
+  }, [exits]);
 
   const collectionCounts = useMemo(() => {
     let pending = 0;
@@ -153,6 +176,11 @@ export function ExitsHistoryView({
       const recStatus = normalizeStatusRecolhimento(ex.statusRecolhimento);
       if (collectionFilter !== 'todos' && recStatus !== collectionFilter) return false;
       if (motivoFilter !== 'todos' && ex.motivoSaida !== motivoFilter) return false;
+      if (fornecedorFilter === '__sem_fornecedor__') {
+        if ((ex.fornecedor || '').trim()) return false;
+      } else if (fornecedorFilter !== 'todos') {
+        if ((ex.fornecedor || '').trim() !== fornecedorFilter) return false;
+      }
 
       if (dateFrom || dateTo) {
         const exitDate = (ex.dataSaida || '').trim().slice(0, 10);
@@ -164,6 +192,8 @@ export function ExitsHistoryView({
       if (!q) return true;
       return (
         ex.descricao.toLowerCase().includes(q) ||
+        (ex.marca || '').toLowerCase().includes(q) ||
+        (ex.fornecedor || '').toLowerCase().includes(q) ||
         ex.unidade.toLowerCase().includes(q) ||
         ex.lote.toLowerCase().includes(q) ||
         ex.ruaPalete.toLowerCase().includes(q) ||
@@ -172,7 +202,7 @@ export function ExitsHistoryView({
         (ex.documentoRef || '').toLowerCase().includes(q)
       );
     });
-  }, [exits, searchTerm, motivoFilter, collectionFilter, dateFrom, dateTo]);
+  }, [exits, searchTerm, motivoFilter, fornecedorFilter, collectionFilter, dateFrom, dateTo]);
 
   const totalQuantidadeSaida = useMemo(
     () => filteredExits.reduce((sum, ex) => sum + ex.quantidadeSaida, 0),
@@ -321,7 +351,7 @@ export function ExitsHistoryView({
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Buscar saída por produto, lote, solicitante, conferente ou NF..."
+              placeholder="Buscar saída por produto, marca, fornecedor, lote, solicitante, conferente ou NF..."
               className="w-full pl-9 pr-8 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
             />
             {searchTerm && (
@@ -385,6 +415,23 @@ export function ExitsHistoryView({
                   {MOTIVO_SAIDA_LABELS[m]}
                 </option>
               ))}
+            </select>
+
+            <select
+              aria-label="Filtrar por fornecedor"
+              value={fornecedorFilter}
+              onChange={(e) => setFornecedorFilter(e.target.value)}
+              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-700 max-w-[200px]"
+            >
+              <option value="todos">Todos os fornecedores</option>
+              {availableSuppliers.list.map((sup) => (
+                <option key={sup} value={sup}>
+                  {sup}
+                </option>
+              ))}
+              {availableSuppliers.hasWithout && availableSuppliers.list.length > 0 && (
+                <option value="__sem_fornecedor__">Sem fornecedor</option>
+              )}
             </select>
 
             {activePlanilha === 'recebimentos_matriz' && onOpenDemandForecast && (
@@ -689,6 +736,7 @@ export function ExitsHistoryView({
                   onClick={() => {
                     setSearchTerm('');
                     setMotivoFilter('todos');
+                    setFornecedorFilter('todos');
                     setCollectionFilter('todos');
                     setDateFrom('');
                     setDateTo('');
@@ -764,6 +812,18 @@ export function ExitsHistoryView({
                                   <span className="font-medium text-blue-700">
                                     {TIPO_PLANILHA_LABELS[normalizeTipoPlanilha(ex.tipoPlanilha)]}
                                   </span>
+                                  <span aria-hidden="true">·</span>
+                                </>
+                              )}
+                              {ex.marca && (
+                                <>
+                                  <span className="font-medium text-slate-700">{ex.marca}</span>
+                                  <span aria-hidden="true">·</span>
+                                </>
+                              )}
+                              {ex.fornecedor && (
+                                <>
+                                  <span className="text-slate-700">{ex.fornecedor}</span>
                                   <span aria-hidden="true">·</span>
                                 </>
                               )}

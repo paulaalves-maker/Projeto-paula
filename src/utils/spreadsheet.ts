@@ -29,6 +29,8 @@ import {
 
 export interface ColumnMapping {
   descricao: string;
+  marca: string;
+  fornecedor: string;
   unidade: string;
   lote: string;
   dataValidade: string;
@@ -208,6 +210,22 @@ export function autoDetectMapping(headers: string[]): ColumnMapping {
       'mercadoria',
       'desc',
     ]),
+    marca: findBestHeader(headers, [
+      'marca',
+      'fabricante',
+      'brand',
+      'industria',
+      'fornecedor marca',
+    ]),
+    fornecedor: findBestHeader(headers, [
+      'fornecedor',
+      'supplier',
+      'distribuidor',
+      'emitente',
+      'razao social',
+      'nome fornecedor',
+      'parceiro',
+    ]),
     unidade: findBestHeader(headers, [
       'unidade',
       'unid',
@@ -354,6 +372,67 @@ export function switchWorkbookSheet(
   };
 }
 
+export function detectTipoPlanilhaFromName(
+  name: string,
+  fallback: TipoPlanilha = 'vencidos',
+): TipoPlanilha {
+  const norm = normalizeHeader(name);
+  if (!norm) return fallback;
+  if (norm.includes('kasinq')) return 'vencidos_kasinq';
+  if (norm.includes('rio real') || norm.includes('rioreal')) return 'recebimentos_rio_real';
+  if (norm.includes('agroexpress') || norm.includes('agro express')) {
+    return 'recebimentos_agroexpress';
+  }
+  if (norm.includes('matriz')) return 'recebimentos_matriz';
+  if (norm.includes('avariad')) return 'avariados';
+  if (norm.includes('vencid')) return 'vencidos';
+  return fallback;
+}
+
+export interface ParsedSheetEntry {
+  sheetName: string;
+  parsed: ParsedWorkbookData;
+  suggestedPlanilha: TipoPlanilha;
+}
+
+export async function parseAllSheetsFromFile(
+  file: File,
+  fallbackPlanilha: TipoPlanilha = 'vencidos',
+): Promise<{
+  workbook: XLSX.WorkBook;
+  entries: ParsedSheetEntry[];
+}> {
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array', cellDates: false });
+  const entries: ParsedSheetEntry[] = [];
+  const fileFallback = detectTipoPlanilhaFromName(file.name, fallbackPlanilha);
+
+  for (const sheetName of workbook.SheetNames) {
+    const { headers, rawRows } = extractSheetRows(workbook, sheetName);
+    if (headers.length === 0 || rawRows.length === 0) continue;
+
+    const suggestedPlanilha =
+      workbook.SheetNames.length > 1
+        ? detectTipoPlanilhaFromName(sheetName, fileFallback)
+        : fileFallback;
+
+    entries.push({
+      sheetName,
+      parsed: {
+        fileName: file.name,
+        sheetNames: workbook.SheetNames,
+        activeSheet: sheetName,
+        headers,
+        rawRows,
+        mapping: autoDetectMapping(headers),
+      },
+      suggestedPlanilha,
+    });
+  }
+
+  return { workbook, entries };
+}
+
 export function parsePastedTabularText(text: string): ParsedWorkbookData | null {
   const trimmed = text.trim();
   if (!trimmed) return null;
@@ -382,6 +461,8 @@ export function buildPreviewRows(
 ): MappedPreviewRow[] {
   return rawRows.map((row, idx) => {
     const rawDescricao = mapping.descricao ? String(row[mapping.descricao] ?? '').trim() : '';
+    const rawMarca = mapping.marca ? String(row[mapping.marca] ?? '').trim() : '';
+    const rawFornecedor = mapping.fornecedor ? String(row[mapping.fornecedor] ?? '').trim() : '';
     const rawUnidade = mapping.unidade ? String(row[mapping.unidade] ?? '').trim() : '';
     const rawLote = mapping.lote ? String(row[mapping.lote] ?? '').trim() : '';
     const rawDate = mapping.dataValidade ? parseDateToISO(row[mapping.dataValidade]) : '';
@@ -398,6 +479,8 @@ export function buildPreviewRows(
 
     const rawInput: ExpiredItemInput = {
       descricao: rawDescricao,
+      marca: rawMarca,
+      fornecedor: rawFornecedor,
       unidade: rawUnidade,
       lote: rawLote,
       dataValidade: rawDate,
@@ -429,11 +512,17 @@ export function downloadTemplateWorkbook(tipoPlanilha: TipoPlanilha = 'vencidos'
         ? 'Recebimento transferência Matriz'
         : tipoPlanilha === 'recebimentos_agroexpress'
           ? 'Recebimento Agroexpress'
-          : 'Caixa lacrada aguardando descarte';
+          : tipoPlanilha === 'recebimentos_rio_real'
+            ? 'Recebimento Rio Real'
+            : tipoPlanilha === 'vencidos_kasinq'
+              ? 'Item vencido Kasinq aguardando descarte'
+              : 'Caixa lacrada aguardando descarte';
 
   const sampleData = [
     {
       'Descrição do Produto': 'Leite Condensado Integral 395g',
+      Marca: 'Nestlé',
+      Fornecedor: 'Distribuidora Brasil Ltda',
       Unidade: 'UN',
       Lote: 'L2604-88A',
       'Data de Validade': '15/10/2026',
@@ -443,6 +532,8 @@ export function downloadTemplateWorkbook(tipoPlanilha: TipoPlanilha = 'vencidos'
     },
     {
       'Descrição do Produto': 'Farinha de Trigo Tipo 1 5kg',
+      Marca: 'Dona Benta',
+      Fornecedor: 'Moinho Sul Atacado',
       Unidade: 'PCT',
       Lote: 'FB-99412',
       'Data de Validade': '02/11/2026',
@@ -455,6 +546,8 @@ export function downloadTemplateWorkbook(tipoPlanilha: TipoPlanilha = 'vencidos'
   const worksheet = XLSX.utils.json_to_sheet(sampleData);
   worksheet['!cols'] = [
     { wch: 36 },
+    { wch: 20 },
+    { wch: 26 },
     { wch: 12 },
     { wch: 16 },
     { wch: 18 },
@@ -473,6 +566,8 @@ function mapItemsToExportRows(items: ExpiredItem[]) {
     Depósito: item.deposito,
     Planilha: TIPO_PLANILHA_LABELS[normalizeTipoPlanilha(item.tipoPlanilha)],
     'Descrição do Produto': item.descricao,
+    Marca: item.marca || '',
+    Fornecedor: item.fornecedor || '',
     Unidade: item.unidade,
     Lote: item.lote,
     'Data de Validade': item.dataValidade ? formatIsoToBrDate(item.dataValidade) : '',
@@ -489,6 +584,8 @@ const ITEM_SHEET_COLS = [
   { wch: 14 },
   { wch: 24 },
   { wch: 36 },
+  { wch: 20 },
+  { wch: 26 },
   { wch: 12 },
   { wch: 16 },
   { wch: 16 },
@@ -534,6 +631,8 @@ export function exportAllPlanilhasToExcel(items: ExpiredItem[]): void {
               Depósito: 'Depósito 14',
               Planilha: TIPO_PLANILHA_LABELS[tp],
               'Descrição do Produto': 'Nenhum item cadastrado nesta planilha',
+              Marca: '',
+              Fornecedor: '',
               Unidade: '',
               Lote: '',
               'Data de Validade': '',
@@ -577,6 +676,8 @@ export function exportSelectedReportToExcel(
     '#': idx + 1,
     Planilha: TIPO_PLANILHA_LABELS[normalizeTipoPlanilha(item.tipoPlanilha)],
     'Descrição do Produto': item.descricao || 'Sem descrição',
+    Marca: item.marca || '',
+    Fornecedor: item.fornecedor || '',
     Unidade: item.unidade || '',
     Lote: item.lote || '',
     'Data de Validade': item.dataValidade ? formatIsoToBrDate(item.dataValidade) : '',
@@ -592,6 +693,8 @@ export function exportSelectedReportToExcel(
     '#': '',
     Planilha: '',
     'Descrição do Produto': 'TOTAL GERAL',
+    Marca: '',
+    Fornecedor: '',
     Unidade: '',
     Lote: `${items.length} ${items.length === 1 ? 'item' : 'itens'}`,
     'Data de Validade': '',
@@ -608,6 +711,8 @@ export function exportSelectedReportToExcel(
     { wch: 6 },
     { wch: 24 },
     { wch: 38 },
+    { wch: 20 },
+    { wch: 26 },
     { wch: 12 },
     { wch: 16 },
     { wch: 16 },
@@ -697,6 +802,8 @@ export function exportExitsToExcel(exits: ItemExit[], tipoPlanilha?: TipoPlanilh
       Planilha: TIPO_PLANILHA_LABELS[normalizeTipoPlanilha(ex.tipoPlanilha)],
       'Data da Saída': formatIsoToBrDate(ex.dataSaida),
       'Descrição do Produto': ex.descricao,
+      Marca: ex.marca || '',
+      Fornecedor: ex.fornecedor || '',
       Unidade: ex.unidade,
       Lote: ex.lote,
       'Data de Validade': ex.dataValidade ? formatIsoToBrDate(ex.dataValidade) : '',
@@ -721,6 +828,8 @@ export function exportExitsToExcel(exits: ItemExit[], tipoPlanilha?: TipoPlanilh
     { wch: 24 },
     { wch: 14 },
     { wch: 36 },
+    { wch: 20 },
+    { wch: 26 },
     { wch: 12 },
     { wch: 16 },
     { wch: 16 },
@@ -769,6 +878,7 @@ export function exportDemandForecastToExcel(
   const forecastRows: Record<string, string | number>[] = report.rows.map((row, idx) => ({
     '#': idx + 1,
     'Descrição do Produto': row.descricao,
+    Fornecedor: row.fornecedorResumo || '',
     Unidade: row.unidade,
     'Lotes em Estoque': row.lotesCount,
     'Endereços (Rua/Palete)': row.ruasResumo,
@@ -787,6 +897,7 @@ export function exportDemandForecastToExcel(
   forecastRows.push({
     '#': '',
     'Descrição do Produto': 'TOTAL GERAL',
+    Fornecedor: '',
     Unidade: '',
     'Lotes em Estoque': '',
     'Endereços (Rua/Palete)': `${report.rows.length} produtos`,
@@ -808,6 +919,7 @@ export function exportDemandForecastToExcel(
   forecastSheet['!cols'] = [
     { wch: 6 },
     { wch: 38 },
+    { wch: 26 },
     { wch: 10 },
     { wch: 16 },
     { wch: 24 },
@@ -957,6 +1069,8 @@ export function exportPickingReportToExcel(
     Ordem: idx + 1,
     'Rua / Palete': ex.ruaPalete || 'Sem endereço',
     'Descrição do Produto': ex.descricao,
+    Marca: ex.marca || '',
+    Fornecedor: ex.fornecedor || '',
     Unidade: ex.unidade || 'UN',
     Lote: ex.lote || '',
     Validade: ex.dataValidade ? formatIsoToBrDate(ex.dataValidade) : '',
@@ -974,6 +1088,8 @@ export function exportPickingReportToExcel(
     Ordem: '',
     'Rua / Palete': `${groups.length} endereços`,
     'Descrição do Produto': 'TOTAL A RECOLHER',
+    Marca: '',
+    Fornecedor: '',
     Unidade: '',
     Lote: '',
     Validade: '',
@@ -992,6 +1108,8 @@ export function exportPickingReportToExcel(
     { wch: 7 },
     { wch: 24 },
     { wch: 38 },
+    { wch: 20 },
+    { wch: 26 },
     { wch: 10 },
     { wch: 16 },
     { wch: 14 },

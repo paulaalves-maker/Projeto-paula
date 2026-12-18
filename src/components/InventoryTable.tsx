@@ -22,6 +22,7 @@ import {
   STATUS_LABELS,
   StatusTratativa,
   TIPO_PLANILHA_LABELS,
+  TIPO_PLANILHA_ORDER,
   TipoPlanilha,
   formatExpirationStatus,
   formatIsoToBrDate,
@@ -64,7 +65,7 @@ interface InventoryTableProps {
   onOpenDemandForecast?: () => void;
 }
 
-type SortKey = 'dataValidade' | 'saldoAtual' | 'descricao' | 'ruaPalete';
+type SortKey = 'dataValidade' | 'saldoAtual' | 'descricao' | 'marca' | 'fornecedor' | 'ruaPalete';
 
 export function InventoryTable({
   activePlanilha,
@@ -92,8 +93,16 @@ export function InventoryTable({
   const planilhaLabel = TIPO_PLANILHA_LABELS[activePlanilha];
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'todos' | 'ocorrencias' | StatusTratativa>('todos');
-  const [onlyWithBalance, setOnlyWithBalance] = useState(false);
+  const [onlyWithBalance, setOnlyWithBalance] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('d14_hide_zero_items') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [originFilter, setOriginFilter] = useState<'todos' | 'manual' | 'planilha'>('todos');
+  const [fornecedorFilter, setFornecedorFilter] = useState<'todos' | '__sem_fornecedor__' | string>('todos');
+  const [marcaFilter, setMarcaFilter] = useState<'todos' | string>('todos');
   const [sortKey, setSortKey] = useState<SortKey>('dataValidade');
   const [sortAsc, setSortAsc] = useState(true);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -102,15 +111,57 @@ export function InventoryTable({
   const [busyAction, setBusyAction] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
 
+  function updateOnlyWithBalance(next: boolean) {
+    setOnlyWithBalance(next);
+    try {
+      window.localStorage.setItem('d14_hide_zero_items', next ? '1' : '0');
+    } catch {
+      // ignore storage quota/privacy errors
+    }
+  }
+
+  useEffect(() => {
+    setFornecedorFilter('todos');
+    setMarcaFilter('todos');
+  }, [activePlanilha]);
+
   useEffect(() => {
     if (!presetFilter) return;
     if (presetFilter.status !== undefined) {
       setStatusFilter(presetFilter.status);
     }
     if (presetFilter.onlyWithBalance !== undefined) {
-      setOnlyWithBalance(presetFilter.onlyWithBalance);
+      updateOnlyWithBalance(presetFilter.onlyWithBalance);
     }
   }, [presetFilter]);
+
+  const zeroBalanceCount = useMemo(
+    () => items.filter((item) => item.saldoAtual <= 0).length,
+    [items],
+  );
+
+  const availableSuppliers = useMemo(() => {
+    const set = new Set<string>();
+    let hasWithout = false;
+    for (const item of items) {
+      const sup = (item.fornecedor || '').trim();
+      if (sup) set.add(sup);
+      else hasWithout = true;
+    }
+    return {
+      list: Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+      hasWithout,
+    };
+  }, [items]);
+
+  const availableBrands = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of items) {
+      const brand = (item.marca || '').trim();
+      if (brand) set.add(brand);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [items]);
 
   const filteredItems = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -128,10 +179,18 @@ export function InventoryTable({
       }
       if (onlyWithBalance && item.saldoAtual <= 0) return false;
       if (originFilter !== 'todos' && item.origemCadastro !== originFilter) return false;
+      if (fornecedorFilter === '__sem_fornecedor__') {
+        if ((item.fornecedor || '').trim()) return false;
+      } else if (fornecedorFilter !== 'todos') {
+        if ((item.fornecedor || '').trim() !== fornecedorFilter) return false;
+      }
+      if (marcaFilter !== 'todos' && (item.marca || '').trim() !== marcaFilter) return false;
       if (locationFilter && item.ruaPalete !== locationFilter) return false;
       if (!q) return true;
       return (
         item.descricao.toLowerCase().includes(q) ||
+        (item.marca || '').toLowerCase().includes(q) ||
+        (item.fornecedor || '').toLowerCase().includes(q) ||
         item.unidade.toLowerCase().includes(q) ||
         item.lote.toLowerCase().includes(q) ||
         item.ruaPalete.toLowerCase().includes(q)
@@ -143,13 +202,24 @@ export function InventoryTable({
       if (sortKey === 'saldoAtual') {
         cmp = a.saldoAtual - b.saldoAtual;
       } else {
-        cmp = a[sortKey].localeCompare(b[sortKey], 'pt-BR', { numeric: true });
+        cmp = (a[sortKey] || '').localeCompare(b[sortKey] || '', 'pt-BR', { numeric: true });
       }
       return sortAsc ? cmp : -cmp;
     });
 
     return list;
-  }, [items, searchTerm, statusFilter, onlyWithBalance, originFilter, locationFilter, sortKey, sortAsc]);
+  }, [
+    items,
+    searchTerm,
+    statusFilter,
+    onlyWithBalance,
+    originFilter,
+    fornecedorFilter,
+    marcaFilter,
+    locationFilter,
+    sortKey,
+    sortAsc,
+  ]);
 
   const selectedItemsList = useMemo(() => {
     if (selectedIds.size === 0) return [];
@@ -302,7 +372,7 @@ export function InventoryTable({
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Buscar por produto, unidade, lote ou rua/palete..."
+              placeholder="Buscar por produto, marca, fornecedor, unidade, lote ou rua/palete..."
               className="w-full pl-9 pr-8 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
             />
             {searchTerm && (
@@ -335,17 +405,57 @@ export function InventoryTable({
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setOnlyWithBalance((v) => !v)}
-              className={`px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            <label
+              title="Ocultar itens com saldo igual a zero"
+              className={`inline-flex items-center gap-2 px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer select-none ${
                 onlyWithBalance
                   ? 'bg-blue-50 text-blue-800 border-blue-200'
                   : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
               }`}
             >
-              Com saldo
-            </button>
+              <input
+                type="checkbox"
+                checked={onlyWithBalance}
+                onChange={(e) => updateOnlyWithBalance(e.target.checked)}
+                className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+              />
+              <span>
+                Ocultar zerados{zeroBalanceCount > 0 ? ` (${zeroBalanceCount})` : ''}
+              </span>
+            </label>
+
+            <select
+              aria-label="Filtrar por fornecedor"
+              value={fornecedorFilter}
+              onChange={(e) => setFornecedorFilter(e.target.value)}
+              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-700 max-w-[210px]"
+            >
+              <option value="todos">Todos os fornecedores</option>
+              {availableSuppliers.list.map((sup) => (
+                <option key={sup} value={sup}>
+                  {sup}
+                </option>
+              ))}
+              {availableSuppliers.hasWithout && availableSuppliers.list.length > 0 && (
+                <option value="__sem_fornecedor__">Sem fornecedor</option>
+              )}
+            </select>
+
+            {availableBrands.length > 0 && (
+              <select
+                aria-label="Filtrar por marca"
+                value={marcaFilter}
+                onChange={(e) => setMarcaFilter(e.target.value)}
+                className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-700 max-w-[180px]"
+              >
+                <option value="todos">Todas as marcas</option>
+                {availableBrands.map((brand) => (
+                  <option key={brand} value={brand}>
+                    {brand}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <select
               aria-label="Filtrar por origem"
@@ -375,11 +485,11 @@ export function InventoryTable({
               type="button"
               onClick={() => exportAllPlanilhasToExcel(allItems)}
               disabled={allItems.length === 0}
-              title="Exportar Vencidos, Avariados, Recebimentos Matriz e Recebimentos Agroexpress em um arquivo com 4 abas"
+              title={`Exportar todas as ${TIPO_PLANILHA_ORDER.length} frentes em um arquivo Excel com abas separadas`}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>Exportar 4 Planilhas</span>
+              <span>Exportar {TIPO_PLANILHA_ORDER.length} Planilhas</span>
             </button>
 
             {activePlanilha === 'recebimentos_matriz' && onOpenDemandForecast && (
@@ -396,9 +506,29 @@ export function InventoryTable({
           </div>
         </div>
 
-        {(locationFilter || selectedItemsList.length > 0) && (
+        {(locationFilter ||
+          onlyWithBalance ||
+          fornecedorFilter !== 'todos' ||
+          marcaFilter !== 'todos' ||
+          selectedItemsList.length > 0) && (
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
             <div className="flex flex-wrap items-center gap-3 text-xs">
+              {onlyWithBalance && (
+                <span className="inline-flex items-center gap-1.5 text-slate-700">
+                  <span>
+                    Itens zerados ocultos
+                    {zeroBalanceCount > 0 ? ` (${zeroBalanceCount})` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => updateOnlyWithBalance(false)}
+                    className="text-blue-700 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Mostrar
+                  </button>
+                </span>
+              )}
               {locationFilter && (
                 <span className="inline-flex items-center gap-1.5 text-slate-700">
                   <span>Filtrando endereço:</span>
@@ -406,6 +536,36 @@ export function InventoryTable({
                   <button
                     type="button"
                     onClick={onClearLocationFilter}
+                    className="text-blue-700 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Remover
+                  </button>
+                </span>
+              )}
+              {fornecedorFilter !== 'todos' && (
+                <span className="inline-flex items-center gap-1.5 text-slate-700">
+                  <span>Fornecedor:</span>
+                  <strong className="text-slate-900">
+                    {fornecedorFilter === '__sem_fornecedor__' ? 'Sem fornecedor' : fornecedorFilter}
+                  </strong>
+                  <button
+                    type="button"
+                    onClick={() => setFornecedorFilter('todos')}
+                    className="text-blue-700 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Remover
+                  </button>
+                </span>
+              )}
+              {marcaFilter !== 'todos' && (
+                <span className="inline-flex items-center gap-1.5 text-slate-700">
+                  <span>Marca:</span>
+                  <strong className="text-slate-900">{marcaFilter}</strong>
+                  <button
+                    type="button"
+                    onClick={() => setMarcaFilter('todos')}
                     className="text-blue-700 hover:underline inline-flex items-center gap-0.5 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -542,8 +702,19 @@ export function InventoryTable({
 
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         {filteredItems.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
-            Nenhum item encontrado com os filtros atuais.
+          <div className="p-8 text-center space-y-3">
+            <p className="text-sm text-slate-500">
+              Nenhum item encontrado com os filtros atuais.
+            </p>
+            {onlyWithBalance && zeroBalanceCount > 0 && (
+              <button
+                type="button"
+                onClick={() => updateOnlyWithBalance(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors cursor-pointer"
+              >
+                <span>Mostrar {zeroBalanceCount} {zeroBalanceCount === 1 ? 'item zerado' : 'itens zerados'}</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -569,6 +740,26 @@ export function InventoryTable({
                       className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
                     >
                       <span>Descrição do Produto</span>
+                      <ArrowDownUp className="w-3 h-3 text-slate-400" />
+                    </button>
+                  </th>
+                  <th className="py-2.5 px-3 min-w-[130px]">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('marca')}
+                      className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
+                    >
+                      <span>Marca</span>
+                      <ArrowDownUp className="w-3 h-3 text-slate-400" />
+                    </button>
+                  </th>
+                  <th className="py-2.5 px-3 min-w-[165px]">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('fornecedor')}
+                      className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
+                    >
+                      <span>Fornecedor</span>
                       <ArrowDownUp className="w-3 h-3 text-slate-400" />
                     </button>
                   </th>
@@ -655,6 +846,12 @@ export function InventoryTable({
                             </>
                           )}
                         </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-700">
+                        {item.marca || '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-700">
+                        {item.fornecedor || '—'}
                       </td>
                       <td className="py-2.5 px-3 font-mono text-slate-700">
                         {item.unidade || '—'}

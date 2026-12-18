@@ -15,6 +15,16 @@
           "description": "Unidade de medida do produto (ex.: UN, CX, KG, PCT, L)",
           "maxLength": 30
         },
+        "marca": {
+          "type": "string",
+          "description": "Marca ou fabricante do produto",
+          "maxLength": 100
+        },
+        "fornecedor": {
+          "type": "string",
+          "description": "Fornecedor ou distribuidor do produto",
+          "maxLength": 120
+        },
         "lote": {
           "type": "string",
           "description": "Código do lote de fabricação",
@@ -45,8 +55,8 @@
         },
         "tipoPlanilha": {
           "type": "string",
-          "description": "Planilha de controle do item (Vencidos, Avariados, Recebimentos Matriz ou Recebimentos Agroexpress)",
-          "enum": ["vencidos", "avariados", "recebimentos_matriz", "recebimentos_agroexpress"],
+          "description": "Planilha de controle do item (Vencidos, Vencidos Kasinq, Avariados, Recebimentos Matriz, Recebimentos Agroexpress ou Recebimentos Rio Real)",
+          "enum": ["vencidos", "vencidos_kasinq", "avariados", "recebimentos_matriz", "recebimentos_agroexpress", "recebimentos_rio_real"],
           "maxLength": 40
         },
         "statusTratativa": {
@@ -139,7 +149,7 @@
         "tipoPlanilha": {
           "type": "string",
           "description": "Planilha de destino do lote importado",
-          "enum": ["vencidos", "avariados", "recebimentos_matriz", "recebimentos_agroexpress"],
+          "enum": ["vencidos", "vencidos_kasinq", "avariados", "recebimentos_matriz", "recebimentos_agroexpress", "recebimentos_rio_real"],
           "maxLength": 40
         },
         "ownerId": {
@@ -184,6 +194,16 @@
           "type": "string",
           "description": "Unidade de medida do produto no momento da saída",
           "maxLength": 30
+        },
+        "marca": {
+          "type": "string",
+          "description": "Marca ou fabricante do produto no momento da saída",
+          "maxLength": 100
+        },
+        "fornecedor": {
+          "type": "string",
+          "description": "Fornecedor ou distribuidor do produto no momento da saída",
+          "maxLength": 120
         },
         "lote": {
           "type": "string",
@@ -291,7 +311,7 @@
         "tipoPlanilha": {
           "type": "string",
           "description": "Planilha de origem do item da saída",
-          "enum": ["vencidos", "avariados", "recebimentos_matriz", "recebimentos_agroexpress"],
+          "enum": ["vencidos", "vencidos_kasinq", "avariados", "recebimentos_matriz", "recebimentos_agroexpress", "recebimentos_rio_real"],
           "maxLength": 40
         },
         "fotosCount": {

@@ -204,6 +204,18 @@ function WarehouseWorkspace() {
     [batches, activePlanilha],
   );
 
+  const batchesByPlanilha = useMemo(() => {
+    const counts = {} as Record<TipoPlanilha, number>;
+    for (const key of TIPO_PLANILHA_ORDER) {
+      counts[key] = 0;
+    }
+    for (const b of batches) {
+      const key = normalizeTipoPlanilha(b.tipoPlanilha);
+      counts[key] += 1;
+    }
+    return counts;
+  }, [batches]);
+
   const scopedExits = useMemo(
     () => (exitsScope === 'todas' ? exits : activeExits),
     [exitsScope, exits, activeExits],
@@ -250,6 +262,7 @@ function WarehouseWorkspace() {
     let ocorrencias = 0;
     let hasAvailableForExit = false;
     const locationsMap = new Map<string, { count: number; saldo: number }>();
+    const suppliersSet = new Set<string>();
 
     for (const item of activeItems) {
       saldoTotal += item.saldoAtual;
@@ -260,6 +273,10 @@ function WarehouseWorkspace() {
         item.statusTratativa === 'avaria'
       ) {
         ocorrencias += 1;
+      }
+
+      if (item.fornecedor && item.fornecedor.trim()) {
+        suppliersSet.add(item.fornecedor.trim());
       }
 
       const locKey = item.ruaPalete || 'Sem endereço';
@@ -294,6 +311,7 @@ function WarehouseWorkspace() {
       knownLocations: Array.from(locationsMap.keys()).sort((a, b) =>
         a.localeCompare(b, 'pt-BR'),
       ),
+      knownSuppliers: Array.from(suppliersSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
     };
   }, [activeItems, activeExits]);
 
@@ -380,11 +398,15 @@ function WarehouseWorkspace() {
     showToast('Cadastro do item atualizado.');
   }
 
-  async function handleSpreadsheetImport(fileName: string, rows: ExpiredItemInput[]) {
+  async function handleSpreadsheetImport(
+    fileName: string,
+    rows: ExpiredItemInput[],
+    targetPlanilha: TipoPlanilha = activePlanilha,
+  ) {
     if (!user) return 0;
-    const res = await importSpreadsheetItemsBatch(user.uid, fileName, rows, activePlanilha);
+    const res = await importSpreadsheetItemsBatch(user.uid, fileName, rows, targetPlanilha);
     showToast(
-      `${res.importedCount} ${res.importedCount === 1 ? 'item importado' : 'itens importados'} em ${TIPO_PLANILHA_LABELS[activePlanilha]}.`,
+      `${res.importedCount} ${res.importedCount === 1 ? 'item importado' : 'itens importados'} em ${TIPO_PLANILHA_LABELS[targetPlanilha]}.`,
     );
     return res.importedCount;
   }
@@ -532,7 +554,7 @@ function WarehouseWorkspace() {
                 )}
               </div>
             </div>
-            <div className="bg-slate-200 border border-slate-200 rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px">
+            <div className="bg-slate-200 border border-slate-200 rounded-xl overflow-hidden grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-px">
               {planilhaSummary.map((plan) => {
                 const isSelected = plan.key === activePlanilha;
                 return (
@@ -847,6 +869,7 @@ function WarehouseWorkspace() {
             <ManualEntryForm
               activePlanilha={activePlanilha}
               knownLocations={metrics.knownLocations}
+              knownSuppliers={metrics.knownSuppliers}
               canManageStatus={effectiveIsAdmin}
               currentUid={user.uid}
               currentUserLabel={collectorDisplayName}
@@ -862,10 +885,11 @@ function WarehouseWorkspace() {
               activePlanilha={activePlanilha}
               onSelectPlanilha={handleSelectPlanilha}
               existingBatchesCount={activeBatches.length}
+              batchesByPlanilha={batchesByPlanilha}
               onImportItems={handleSpreadsheetImport}
-              onReplaceAllImports={async () => {
-                const res = await deleteAllSpreadsheetImports(activePlanilha);
-                showToast(`Importações anteriores de ${TIPO_PLANILHA_LABELS[activePlanilha]} removidas.`);
+              onReplaceAllImports={async (targetPlanilha = activePlanilha) => {
+                const res = await deleteAllSpreadsheetImports(targetPlanilha);
+                showToast(`Importações anteriores de ${TIPO_PLANILHA_LABELS[targetPlanilha]} removidas.`);
                 return res;
               }}
               onCompleteNavigate={() => setActiveTab('lista')}
@@ -941,6 +965,7 @@ function WarehouseWorkspace() {
               activePlanilha={activePlanilha}
               editingItem={editingItem}
               knownLocations={metrics.knownLocations}
+              knownSuppliers={metrics.knownSuppliers}
               currentUid={user.uid}
               currentUserLabel={collectorDisplayName}
               isAdmin={effectiveIsAdmin}

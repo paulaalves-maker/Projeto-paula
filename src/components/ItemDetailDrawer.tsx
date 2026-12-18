@@ -237,6 +237,18 @@ export function ItemDetailDrawer({
 
           <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 text-xs">
             <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+              <span className="text-slate-500">Marca</span>
+              <span className="font-medium text-slate-900">
+                {item.marca || 'Não informada'}
+              </span>
+            </div>
+            <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
+              <span className="text-slate-500">Fornecedor</span>
+              <span className="font-medium text-slate-900 text-right">
+                {item.fornecedor || 'Não informado'}
+              </span>
+            </div>
+            <div className="px-3.5 py-2.5 flex items-center justify-between gap-4">
               <span className="text-slate-500">Lote</span>
               <span className="font-mono font-medium text-slate-900 tabular-nums">
                 {item.lote || 'Não informado'}

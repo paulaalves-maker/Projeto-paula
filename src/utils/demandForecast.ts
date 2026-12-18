@@ -20,6 +20,7 @@ export type ForecastCriticality = 'critico' | 'atencao' | 'adequado' | 'sem_giro
 export interface DemandForecastRow {
   key: string;
   descricao: string;
+  fornecedorResumo: string;
   unidade: string;
   lotesCount: number;
   ruasCount: number;
@@ -63,6 +64,10 @@ export interface DemandForecastReport {
   rows: DemandForecastRow[];
   dailySeries: DailyExitPoint[];
   motivoSummary: MotivoExitSummary[];
+  availableSuppliers: {
+    list: string[];
+    hasWithout: boolean;
+  };
   totals: {
     totalSkusMatriz: number;
     totalSkusComSaida: number;
@@ -208,6 +213,7 @@ export function buildDemandForecastReport(params: {
   horizonDays: ForecastHorizonDays;
   safetyPercent: number;
   motivoFilter: ForecastMotivoFilter;
+  fornecedorFilter?: string;
   includeZeroExitItems: boolean;
 }): DemandForecastReport {
   const {
@@ -219,19 +225,60 @@ export function buildDemandForecastReport(params: {
     horizonDays,
     safetyPercent,
     motivoFilter,
+    fornecedorFilter = 'todos',
     includeZeroExitItems,
   } = params;
 
-  const matrizItems = items.filter(
+  const allMatrizItems = items.filter(
     (it) => normalizeTipoPlanilha(it.tipoPlanilha) === 'recebimentos_matriz',
   );
-  const matrizExits = exits.filter(
+  const allMatrizExits = exits.filter(
     (ex) => normalizeTipoPlanilha(ex.tipoPlanilha) === 'recebimentos_matriz',
+  );
+
+  const itemSupplierMap = new Map<string, string>();
+  const suppliersSet = new Set<string>();
+  let hasWithoutSupplier = false;
+
+  for (const it of allMatrizItems) {
+    const sup = (it.fornecedor || '').trim();
+    if (sup) {
+      itemSupplierMap.set(it.id, sup);
+      suppliersSet.add(sup);
+    } else {
+      hasWithoutSupplier = true;
+    }
+  }
+  for (const ex of allMatrizExits) {
+    const sup = (ex.fornecedor || itemSupplierMap.get(ex.itemId) || '').trim();
+    if (sup) {
+      suppliersSet.add(sup);
+    } else {
+      hasWithoutSupplier = true;
+    }
+  }
+
+  const availableSuppliers = {
+    list: Array.from(suppliersSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+    hasWithout: hasWithoutSupplier,
+  };
+
+  function matchesSupplierFilter(supValue: string): boolean {
+    if (!fornecedorFilter || fornecedorFilter === 'todos') return true;
+    const clean = supValue.trim();
+    if (fornecedorFilter === '__sem_fornecedor__') return !clean;
+    return clean === fornecedorFilter;
+  }
+
+  const matrizItems = allMatrizItems.filter((it) => matchesSupplierFilter(it.fornecedor || ''));
+  const matrizExits = allMatrizExits.filter((ex) =>
+    matchesSupplierFilter(ex.fornecedor || itemSupplierMap.get(ex.itemId) || ''),
   );
 
   interface ProductBucket {
     key: string;
     descricao: string;
+    fornecedores: Set<string>;
     unidade: string;
     lotes: Set<string>;
     ruas: Set<string>;
@@ -253,6 +300,7 @@ export function buildDemandForecastReport(params: {
       bucket = {
         key,
         descricao: cleanDesc,
+        fornecedores: new Set<string>(),
         unidade: cleanUn,
         lotes: new Set<string>(),
         ruas: new Set<string>(),
@@ -270,6 +318,7 @@ export function buildDemandForecastReport(params: {
   for (const item of matrizItems) {
     const bucket = getOrCreateBucket(item.descricao, item.unidade);
     bucket.saldoAtual = roundQty(bucket.saldoAtual + Number(item.saldoAtual ?? 0));
+    if (item.fornecedor && item.fornecedor.trim()) bucket.fornecedores.add(item.fornecedor.trim());
     if (item.lote && item.lote.trim()) bucket.lotes.add(item.lote.trim());
     if (item.ruaPalete && item.ruaPalete.trim()) bucket.ruas.add(item.ruaPalete.trim());
   }
@@ -303,6 +352,8 @@ export function buildDemandForecastReport(params: {
     totalSaidaSemana = roundQty(totalSaidaSemana + qty);
 
     const bucket = getOrCreateBucket(ex.descricao, ex.unidade);
+    const resolvedSupplier = (ex.fornecedor || itemSupplierMap.get(ex.itemId) || '').trim();
+    if (resolvedSupplier) bucket.fornecedores.add(resolvedSupplier);
     bucket.saidaSemana = roundQty(bucket.saidaSemana + qty);
     bucket.qtdMovimentacoes += 1;
     bucket.exitDates.add(exitDate);
@@ -377,6 +428,14 @@ export function buildDemandForecastReport(params: {
     totalSaldoAtual = roundQty(totalSaldoAtual + bucket.saldoAtual);
     totalNecessidadeReposicao = roundQty(totalNecessidadeReposicao + necessidadeReposicao);
 
+    const fornecedoresArr = Array.from(bucket.fornecedores);
+    const fornecedorResumo =
+      fornecedoresArr.length === 0
+        ? ''
+        : fornecedoresArr.length <= 2
+          ? fornecedoresArr.join(', ')
+          : `${fornecedoresArr.slice(0, 2).join(', ')} +${fornecedoresArr.length - 2}`;
+
     const ruasArr = Array.from(bucket.ruas);
     const ruasResumo =
       ruasArr.length === 0
@@ -388,6 +447,7 @@ export function buildDemandForecastReport(params: {
     rows.push({
       key: bucket.key,
       descricao: bucket.descricao,
+      fornecedorResumo,
       unidade: bucket.unidade,
       lotesCount: bucket.lotes.size,
       ruasCount: ruasArr.length,
@@ -452,6 +512,7 @@ export function buildDemandForecastReport(params: {
     rows,
     dailySeries,
     motivoSummary,
+    availableSuppliers,
     totals: {
       totalSkusMatriz,
       totalSkusComSaida,

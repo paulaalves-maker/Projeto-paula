@@ -536,6 +536,22 @@ export function PickingReportModal({
                                             <span aria-hidden="true">·</span>
                                           </>
                                         )}
+                                        {ex.marca && (
+                                          <>
+                                            <span className="font-medium text-slate-700">
+                                              {ex.marca}
+                                            </span>
+                                            <span aria-hidden="true">·</span>
+                                          </>
+                                        )}
+                                        {ex.fornecedor && (
+                                          <>
+                                            <span className="text-slate-700">
+                                              {ex.fornecedor}
+                                            </span>
+                                            <span aria-hidden="true">·</span>
+                                          </>
+                                        )}
                                         <span className="font-mono">
                                           Solic. {formatIsoToBrDate(ex.dataSaida)}
                                         </span>
@@ -623,6 +639,18 @@ export function PickingReportModal({
                                           ]
                                         }
                                       </span>
+                                      <span aria-hidden="true">·</span>
+                                    </>
+                                  )}
+                                  {ex.marca && (
+                                    <>
+                                      <span className="font-medium text-slate-700">{ex.marca}</span>
+                                      <span aria-hidden="true">·</span>
+                                    </>
+                                  )}
+                                  {ex.fornecedor && (
+                                    <>
+                                      <span className="text-slate-700">{ex.fornecedor}</span>
                                       <span aria-hidden="true">·</span>
                                     </>
                                   )}

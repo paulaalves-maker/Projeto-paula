@@ -5,44 +5,56 @@ export type EtapaKanban = 'lote_ajustado' | 'retirado_da_reserva' | 'remessa_rea
 export type OrigemCadastro = 'manual' | 'planilha';
 export type TipoPlanilha =
   | 'vencidos'
+  | 'vencidos_kasinq'
   | 'avariados'
   | 'recebimentos_matriz'
-  | 'recebimentos_agroexpress';
+  | 'recebimentos_agroexpress'
+  | 'recebimentos_rio_real';
 
 export const TIPO_PLANILHA_ORDER: TipoPlanilha[] = [
   'vencidos',
+  'vencidos_kasinq',
   'avariados',
   'recebimentos_matriz',
   'recebimentos_agroexpress',
+  'recebimentos_rio_real',
 ];
 
 export const TIPO_PLANILHA_LABELS: Record<TipoPlanilha, string> = {
   vencidos: 'Vencidos',
+  vencidos_kasinq: 'Vencidos Kasinq',
   avariados: 'Avariados',
   recebimentos_matriz: 'Recebimentos Matriz',
   recebimentos_agroexpress: 'Recebimentos Agroexpress',
+  recebimentos_rio_real: 'Recebimentos Rio Real',
 };
 
 export const TIPO_PLANILHA_SHORT_LABELS: Record<TipoPlanilha, string> = {
   vencidos: 'Vencidos',
+  vencidos_kasinq: 'Venc. Kasinq',
   avariados: 'Avariados',
   recebimentos_matriz: 'Rec. Matriz',
   recebimentos_agroexpress: 'Rec. Agroexpress',
+  recebimentos_rio_real: 'Rec. Rio Real',
 };
 
 export const TIPO_PLANILHA_FILE_SLUGS: Record<TipoPlanilha, string> = {
   vencidos: 'vencidos',
+  vencidos_kasinq: 'vencidos_kasinq',
   avariados: 'avariados',
   recebimentos_matriz: 'recebimentos_matriz',
   recebimentos_agroexpress: 'recebimentos_agroexpress',
+  recebimentos_rio_real: 'recebimentos_rio_real',
 };
 
 export function normalizeTipoPlanilha(value: unknown): TipoPlanilha {
   if (
     value === 'vencidos' ||
+    value === 'vencidos_kasinq' ||
     value === 'avariados' ||
     value === 'recebimentos_matriz' ||
-    value === 'recebimentos_agroexpress'
+    value === 'recebimentos_agroexpress' ||
+    value === 'recebimentos_rio_real'
   ) {
     return value;
   }
@@ -64,6 +76,8 @@ export const FIELD_LIMITS = {
   descricaoMax: 200,
   unidadeMin: 1,
   unidadeMax: 30,
+  marcaMax: 100,
+  fornecedorMax: 120,
   loteMin: 1,
   loteMax: 80,
   ruaPaleteMin: 1,
@@ -125,6 +139,8 @@ export interface ExpiredItem {
   id: string;
   descricao: string;
   unidade: string;
+  marca?: string;
+  fornecedor?: string;
   lote: string;
   dataValidade: string;
   saldoAtual: number;
@@ -145,6 +161,8 @@ export interface ExpiredItem {
 export interface ExpiredItemInput {
   descricao: string;
   unidade: string;
+  marca?: string;
+  fornecedor?: string;
   lote: string;
   dataValidade: string;
   saldoAtual: number;
@@ -200,6 +218,8 @@ export function sanitizeItemInput(input: ExpiredItemInput): ExpiredItemInput {
   return {
     descricao: input.descricao.trim().slice(0, FIELD_LIMITS.descricaoMax),
     unidade: input.unidade.trim().toUpperCase().slice(0, FIELD_LIMITS.unidadeMax),
+    marca: input.marca ? input.marca.trim().slice(0, FIELD_LIMITS.marcaMax) : '',
+    fornecedor: input.fornecedor ? input.fornecedor.trim().slice(0, FIELD_LIMITS.fornecedorMax) : '',
     lote: input.lote.trim().slice(0, FIELD_LIMITS.loteMax),
     dataValidade: input.dataValidade.trim().slice(0, 10),
     saldoAtual: Number.isFinite(input.saldoAtual)
@@ -232,6 +252,14 @@ export function validateExpiredItemInput(
     errors.unidade = 'Informe a unidade (ex.: UN, CX, KG).';
   } else if (data.unidade.length > FIELD_LIMITS.unidadeMax) {
     errors.unidade = `Máximo de ${FIELD_LIMITS.unidadeMax} caracteres.`;
+  }
+
+  if (data.marca && data.marca.length > FIELD_LIMITS.marcaMax) {
+    errors.marca = `Máximo de ${FIELD_LIMITS.marcaMax} caracteres.`;
+  }
+
+  if (data.fornecedor && data.fornecedor.length > FIELD_LIMITS.fornecedorMax) {
+    errors.fornecedor = `Máximo de ${FIELD_LIMITS.fornecedorMax} caracteres.`;
   }
 
   if (!allowBlank && (!data.lote || data.lote.length < FIELD_LIMITS.loteMin)) {
@@ -359,7 +387,11 @@ export const MOTIVO_SAIDA_LABELS: Record<MotivoSaida, string> = {
 };
 
 export function getDefaultMotivoSaida(tipoPlanilha: TipoPlanilha): MotivoSaida {
-  if (tipoPlanilha === 'recebimentos_matriz' || tipoPlanilha === 'recebimentos_agroexpress') {
+  if (
+    tipoPlanilha === 'recebimentos_matriz' ||
+    tipoPlanilha === 'recebimentos_agroexpress' ||
+    tipoPlanilha === 'recebimentos_rio_real'
+  ) {
     return 'expedicao';
   }
   return 'descarte';
@@ -390,6 +422,8 @@ export interface ItemExit {
   itemId: string;
   descricao: string;
   unidade: string;
+  marca?: string;
+  fornecedor?: string;
   lote: string;
   dataValidade: string;
   ruaPalete: string;

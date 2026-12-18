@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -68,27 +68,73 @@ export function KanbanBoardView({
   const [layoutMode, setLayoutMode] = useState<KanbanLayoutMode>('colunas');
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'todos' | StatusTratativa>('todos');
-  const [hideZeroBalance, setHideZeroBalance] = useState(false);
+  const [fornecedorFilter, setFornecedorFilter] = useState<'todos' | '__sem_fornecedor__' | string>('todos');
+  const [hideZeroBalance, setHideZeroBalance] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('d14_hide_zero_items') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
   const [dragOverColumn, setDragOverColumn] = useState<EtapaKanban | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [bulkBusyCol, setBulkBusyCol] = useState<EtapaKanban | null>(null);
 
+  function updateHideZeroBalance(next: boolean) {
+    setHideZeroBalance(next);
+    try {
+      window.localStorage.setItem('d14_hide_zero_items', next ? '1' : '0');
+    } catch {
+      // ignore storage quota/privacy errors
+    }
+  }
+
+  const zeroBalanceCount = useMemo(
+    () => items.filter((item) => item.saldoAtual <= 0).length,
+    [items],
+  );
+
+  useEffect(() => {
+    setFornecedorFilter('todos');
+  }, [activePlanilha]);
+
+  const availableSuppliers = useMemo(() => {
+    const set = new Set<string>();
+    let hasWithout = false;
+    for (const item of items) {
+      const sup = (item.fornecedor || '').trim();
+      if (sup) set.add(sup);
+      else hasWithout = true;
+    }
+    return {
+      list: Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+      hasWithout,
+    };
+  }, [items]);
+
   const filteredItems = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return items.filter((item) => {
       if (statusFilter !== 'todos' && item.statusTratativa !== statusFilter) return false;
+      if (fornecedorFilter === '__sem_fornecedor__') {
+        if ((item.fornecedor || '').trim()) return false;
+      } else if (fornecedorFilter !== 'todos') {
+        if ((item.fornecedor || '').trim() !== fornecedorFilter) return false;
+      }
       if (hideZeroBalance && item.saldoAtual <= 0) return false;
       if (locationFilter && item.ruaPalete !== locationFilter) return false;
       if (!q) return true;
       return (
         item.descricao.toLowerCase().includes(q) ||
+        (item.marca || '').toLowerCase().includes(q) ||
+        (item.fornecedor || '').toLowerCase().includes(q) ||
         item.unidade.toLowerCase().includes(q) ||
         item.lote.toLowerCase().includes(q) ||
         item.ruaPalete.toLowerCase().includes(q)
       );
     });
-  }, [items, searchTerm, statusFilter, hideZeroBalance, locationFilter]);
+  }, [items, searchTerm, statusFilter, fornecedorFilter, hideZeroBalance, locationFilter]);
 
   const groupedByStage = useMemo(() => {
     const groups: Record<EtapaKanban, ExpiredItem[]> = {
@@ -253,6 +299,18 @@ export function KanbanBoardView({
           </div>
 
           <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-5">
+            {item.marca && (
+              <>
+                <span className="font-medium text-slate-700">{item.marca}</span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
+            {item.fornecedor && (
+              <>
+                <span className="text-slate-700">{item.fornecedor}</span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
             <span className="font-mono text-slate-700">{item.unidade || '—'}</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono text-slate-700">
@@ -381,7 +439,7 @@ export function KanbanBoardView({
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Filtrar cartões por produto, unidade, lote ou rua/palete..."
+              placeholder="Filtrar cartões por produto, marca, fornecedor, unidade, lote ou rua/palete..."
               className="w-full pl-9 pr-8 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
             />
             {searchTerm && (
@@ -413,6 +471,23 @@ export function KanbanBoardView({
             )}
 
             <select
+              aria-label="Filtrar por fornecedor"
+              value={fornecedorFilter}
+              onChange={(e) => setFornecedorFilter(e.target.value)}
+              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-700 max-w-[200px]"
+            >
+              <option value="todos">Todos os fornecedores</option>
+              {availableSuppliers.list.map((sup) => (
+                <option key={sup} value={sup}>
+                  {sup}
+                </option>
+              ))}
+              {availableSuppliers.hasWithout && availableSuppliers.list.length > 0 && (
+                <option value="__sem_fornecedor__">Sem fornecedor</option>
+              )}
+            </select>
+
+            <select
               aria-label="Filtrar por observação"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'todos' | StatusTratativa)}
@@ -430,10 +505,12 @@ export function KanbanBoardView({
               <input
                 type="checkbox"
                 checked={hideZeroBalance}
-                onChange={(e) => setHideZeroBalance(e.target.checked)}
+                onChange={(e) => updateHideZeroBalance(e.target.checked)}
                 className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
               />
-              <span>Ocultar saldo zerado</span>
+              <span>
+                Ocultar itens zerados{zeroBalanceCount > 0 ? ` (${zeroBalanceCount})` : ''}
+              </span>
             </label>
 
             <div

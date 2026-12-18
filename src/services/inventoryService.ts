@@ -71,6 +71,8 @@ export function subscribeExpiredItems(
           id: docSnap.id,
           descricao: String(d.descricao ?? ''),
           unidade: 'unidade' in d ? String(d.unidade ?? '') : 'UN',
+          marca: typeof d.marca === 'string' ? d.marca : '',
+          fornecedor: typeof d.fornecedor === 'string' ? d.fornecedor : '',
           lote: String(d.lote ?? ''),
           dataValidade: String(d.dataValidade ?? ''),
           saldoAtual: Number(d.saldoAtual ?? 0),
@@ -167,6 +169,8 @@ export function subscribeItemExits(
           itemId: String(d.itemId ?? ''),
           descricao: String(d.descricao ?? ''),
           unidade: 'unidade' in d ? String(d.unidade ?? '') : 'UN',
+          marca: typeof d.marca === 'string' ? d.marca : '',
+          fornecedor: typeof d.fornecedor === 'string' ? d.fornecedor : '',
           lote: String(d.lote ?? ''),
           dataValidade: String(d.dataValidade ?? ''),
           ruaPalete: String(d.ruaPalete ?? ''),
@@ -239,6 +243,12 @@ export async function createManualExpiredItem(
     updatedAt: nowServer,
   };
 
+  if (data.marca) {
+    payload.marca = data.marca;
+  }
+  if (data.fornecedor) {
+    payload.fornecedor = data.fornecedor;
+  }
   if (data.observacoes) {
     payload.observacoes = data.observacoes;
   }
@@ -322,6 +332,12 @@ export async function createManualExpiredItemsBatch(
           updatedAt: nowServer,
         };
 
+        if (data.marca) {
+          payload.marca = data.marca;
+        }
+        if (data.fornecedor) {
+          payload.fornecedor = data.fornecedor;
+        }
         if (data.observacoes) {
           payload.observacoes = data.observacoes;
         }
@@ -455,6 +471,8 @@ export async function updateExpiredItem(itemId: string, rawInput: ExpiredItemInp
     await updateDoc(docRef, {
       descricao: data.descricao,
       unidade: data.unidade,
+      marca: data.marca || '',
+      fornecedor: data.fornecedor || '',
       lote: data.lote,
       dataValidade: data.dataValidade,
       saldoAtual: data.saldoAtual,
@@ -818,6 +836,12 @@ export async function importSpreadsheetItemsBatch(
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
+        if (clean.marca) {
+          payload.marca = clean.marca;
+        }
+        if (clean.fornecedor) {
+          payload.fornecedor = clean.fornecedor;
+        }
         if (clean.observacoes) {
           payload.observacoes = clean.observacoes;
         }
@@ -996,6 +1020,22 @@ export async function registerItemExit(
         ownerId: uid,
         createdAt: nowServer,
       };
+
+      const marcaText =
+        typeof itemData.marca === 'string'
+          ? itemData.marca.trim().slice(0, FIELD_LIMITS.marcaMax)
+          : '';
+      if (marcaText) {
+        exitPayload.marca = marcaText;
+      }
+
+      const fornecedorText =
+        typeof itemData.fornecedor === 'string'
+          ? itemData.fornecedor.trim().slice(0, FIELD_LIMITS.fornecedorMax)
+          : '';
+      if (fornecedorText) {
+        exitPayload.fornecedor = fornecedorText;
+      }
 
       const docRefText = input.documentoRef?.trim().slice(0, EXIT_FIELD_LIMITS.documentoRefMax);
       if (docRefText) {
