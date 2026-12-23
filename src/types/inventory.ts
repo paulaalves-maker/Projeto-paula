@@ -26,7 +26,7 @@ export const TIPO_PLANILHA_LABELS: Record<TipoPlanilha, string> = {
   avariados: 'Avariados',
   recebimentos_matriz: 'Recebimentos Matriz',
   recebimentos_agroexpress: 'Recebimentos Agroexpress',
-  recebimentos_rio_real: 'Recebimentos Rio Real',
+  recebimentos_rio_real: 'Vencidos Agroexpress',
 };
 
 export const TIPO_PLANILHA_SHORT_LABELS: Record<TipoPlanilha, string> = {
@@ -35,7 +35,7 @@ export const TIPO_PLANILHA_SHORT_LABELS: Record<TipoPlanilha, string> = {
   avariados: 'Avariados',
   recebimentos_matriz: 'Rec. Matriz',
   recebimentos_agroexpress: 'Rec. Agroexpress',
-  recebimentos_rio_real: 'Rec. Rio Real',
+  recebimentos_rio_real: 'Venc. Agroexpress',
 };
 
 export const TIPO_PLANILHA_FILE_SLUGS: Record<TipoPlanilha, string> = {
@@ -44,7 +44,7 @@ export const TIPO_PLANILHA_FILE_SLUGS: Record<TipoPlanilha, string> = {
   avariados: 'avariados',
   recebimentos_matriz: 'recebimentos_matriz',
   recebimentos_agroexpress: 'recebimentos_agroexpress',
-  recebimentos_rio_real: 'recebimentos_rio_real',
+  recebimentos_rio_real: 'vencidos_agroexpress',
 };
 
 export function normalizeTipoPlanilha(value: unknown): TipoPlanilha {
@@ -389,8 +389,7 @@ export const MOTIVO_SAIDA_LABELS: Record<MotivoSaida, string> = {
 export function getDefaultMotivoSaida(tipoPlanilha: TipoPlanilha): MotivoSaida {
   if (
     tipoPlanilha === 'recebimentos_matriz' ||
-    tipoPlanilha === 'recebimentos_agroexpress' ||
-    tipoPlanilha === 'recebimentos_rio_real'
+    tipoPlanilha === 'recebimentos_agroexpress'
   ) {
     return 'expedicao';
   }

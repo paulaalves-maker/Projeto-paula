@@ -379,7 +379,9 @@ export function detectTipoPlanilhaFromName(
   const norm = normalizeHeader(name);
   if (!norm) return fallback;
   if (norm.includes('kasinq')) return 'vencidos_kasinq';
-  if (norm.includes('rio real') || norm.includes('rioreal')) return 'recebimentos_rio_real';
+  if (norm.includes('vencid') && (norm.includes('agroexpress') || norm.includes('agro express'))) {
+    return 'recebimentos_rio_real';
+  }
   if (norm.includes('agroexpress') || norm.includes('agro express')) {
     return 'recebimentos_agroexpress';
   }
@@ -513,7 +515,7 @@ export function downloadTemplateWorkbook(tipoPlanilha: TipoPlanilha = 'vencidos'
         : tipoPlanilha === 'recebimentos_agroexpress'
           ? 'Recebimento Agroexpress'
           : tipoPlanilha === 'recebimentos_rio_real'
-            ? 'Recebimento Rio Real'
+            ? 'Item vencido Agroexpress aguardando descarte'
             : tipoPlanilha === 'vencidos_kasinq'
               ? 'Item vencido Kasinq aguardando descarte'
               : 'Caixa lacrada aguardando descarte';
